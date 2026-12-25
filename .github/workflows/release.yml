@@ -1,0 +1,75 @@
+# Publishes the version in packages/effect-content-mapper/package.json to npm, and tags it on GitHub.
+#
+# Start it by hand on main. A dry run, which is the default, does everything but publish. npm trusts this workflow once the
+# package's page names it as a trusted publisher. That takes a package that exists, so the first version goes out from the
+# owner's machine, with `pnpm publish` in the package's folder.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Check and pack, but publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm ready
+      - id: pack
+        working-directory: packages/effect-content-mapper
+        run: |
+          pnpm pack --out package.tgz
+          echo "version=$(node --print 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: packages/effect-content-mapper/package.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: pack
+    if: ${{ !inputs.dry-run && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      # For the tag and the release.
+      contents: write
+      # npm takes it for a credential, and signs where the package comes from.
+      id-token: write
+    env:
+      VERSION: ${{ needs.pack.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      # A version that is on npm is skipped, so that a release that failed after this can be started again.
+      - run: |
+          if [ -z "$(npm view "effect-content-mapper@$VERSION" version 2>/dev/null)" ]; then
+            npm publish ./package.tgz --provenance --access public --tag "$([[ $VERSION == *-* ]] && echo next || echo latest)"
+          fi
+      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --generate-notes
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
