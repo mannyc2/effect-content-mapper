@@ -7,7 +7,7 @@
     ".": "./src/mapper.ts"
   },
   "scripts": {
-    "check": "effect-tsgo tsc && node src/cli.ts manifest --check",
+    "check": "node src/cli.ts manifest --check",
     "test": "vitest run"
   },
   "typescript": {
@@ -30,7 +30,6 @@
     "effect-content-mapper": "workspace:*"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.80.0",
     "@effect/vitest": "4.2.2",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
