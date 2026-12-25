@@ -154,6 +154,12 @@ describe("a project", () => {
       const settings = { configFile: "/app/tsconfig.json" }
       expect(yield* see((project) => project.resolve(path), settings)).toBe(resolved)
     }))
+
+  it.effect("resolves a path from a folder that is written as on Windows", () =>
+    Effect.gen(function*() {
+      const settings = { configFile: "C:\\app\\tsconfig.json" }
+      expect(yield* see((project) => project.resolve("schema.sql"), settings)).toBe("C:\\app\\schema.sql")
+    }))
 })
 
 describe("a transform that fails", () => {

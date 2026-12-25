@@ -30,7 +30,8 @@ interface Finished {
 /** The project. It has the mapper of `examples/env-mapper` as a package of its own. */
 class Consumer extends Context.Service<Consumer, {
   readonly write: (file: string, content: string) => Effect.Effect<void>
-  readonly run: (program: string, ...args: ReadonlyArray<string>) => Effect.Effect<Finished>
+  /** Runs a module of the project, or of a package in it. */
+  readonly node: (file: string, ...args: ReadonlyArray<string>) => Effect.Effect<Finished>
 }>()("test/Consumer") {
   static readonly layer = Layer.effect(
     Consumer,
@@ -42,7 +43,7 @@ class Consumer extends Context.Service<Consumer, {
       const write = (file: string, content: string) => Effect.orDie(fs.writeFileString(`${directory}/${file}`, content))
       const writeJson = (file: string, value: Schema.Json) =>
         Effect.flatMap(Effect.orDie(encodeJson(value)), (json) => write(file, json))
-      const runIn = Effect.fnUntraced(
+      const run = Effect.fnUntraced(
         function*(cwd: string, program: string, args: ReadonlyArray<string>) {
           const { all, exitCode } = yield* spawner.spawn(
             ChildProcess.make(program, args, { cwd, forceKillAfter: "5 seconds" })
@@ -56,7 +57,7 @@ class Consumer extends Context.Service<Consumer, {
       /** Runs a command that the rest needs. */
       const prepare = (cwd: string, program: string, ...args: ReadonlyArray<string>) =>
         Effect.flatMap(
-          runIn(cwd, program, args),
+          run(cwd, program, args),
           ({ exitCode, output }) => exitCode === 0 ? Effect.void : Effect.die(output)
         )
 
@@ -83,15 +84,17 @@ class Consumer extends Context.Service<Consumer, {
         files: ["main.ts"]
       })
       yield* prepare(directory, "npm", "install", "--no-audit", "--no-fund")
-      return Consumer.of({ write, run: (program, ...args) => runIn(directory, program, args) })
+      return Consumer.of({ write, node: (...args) => run(directory, "node", args) })
     })
   )
 }
 
+const tsc = "node_modules/typescript/lib/tsc.js"
+
 layer(Layer.provideMerge(Consumer.layer, NodeServices.layer), { excludeTestServices: true })((it) => {
   it.effect("every public module loads, and no internal one does", () =>
     Effect.gen(function*() {
-      const { run, write } = yield* Consumer
+      const { node, write } = yield* Consumer
       const files = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory(pathOf("../../src")))
       const modules = Array.map(
         Array.filter(files, String.endsWith(".ts")),
@@ -104,7 +107,7 @@ layer(Layer.provideMerge(Consumer.layer, NodeServices.layer), { excludeTestServi
           await import(specifier).catch((error) => console.log(specifier, error.code))
         }`
       )
-      expect(yield* run("node", "load.js")).toStrictEqual({
+      expect(yield* node("load.js")).toStrictEqual({
         exitCode: 0,
         output: "effect-content-mapper/internal/lines ERR_PACKAGE_PATH_NOT_EXPORTED"
       })
@@ -112,9 +115,9 @@ layer(Layer.provideMerge(Consumer.layer, NodeServices.layer), { excludeTestServi
 
   it.effect("its types hold in a project that checks those of its dependencies", () =>
     Effect.gen(function*() {
-      const { run, write } = yield* Consumer
+      const { node, write } = yield* Consumer
       yield* write("main.ts", `export * from "./env-mapper/src/server.ts"\nexport * from "./env-mapper/src/cli.ts"`)
-      expect(yield* run("npx", "tsc", "--allowImportingTsExtensions", "--runExternalCode")).toStrictEqual({
+      expect(yield* node(tsc, "--allowImportingTsExtensions", "--runExternalCode")).toStrictEqual({
         exitCode: 0,
         output: ""
       })
@@ -122,10 +125,10 @@ layer(Layer.provideMerge(Consumer.layer, NodeServices.layer), { excludeTestServi
 
   it.effect("TypeScript runs a mapper that was made with it", () =>
     Effect.gen(function*() {
-      const { run, write } = yield* Consumer
+      const { node, write } = yield* Consumer
       yield* write("app.env", "PORT=3000")
       yield* write("main.ts", `import { HOST, PORT } from "./app.env"\nexport { HOST, PORT }`)
-      expect(yield* run("npx", "tsc", "--runExternalCode")).toStrictEqual({
+      expect(yield* node(tsc, "--runExternalCode")).toStrictEqual({
         exitCode: 2,
         output: `main.ts(1,10): error TS2305: Module '"./app.env"' has no exported member 'HOST'.`
       })
