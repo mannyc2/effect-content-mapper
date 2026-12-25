@@ -112,8 +112,8 @@ const info = (
   options: unknown,
   locale: Option.Option<string>
 ): ContentMapper.ProjectInfo<unknown, never> => {
-  // TypeScript writes paths with forward slashes on every platform.
-  const directory = String.replace(configFileName, /[^/]*$/, "")
+  // TypeScript writes paths with forward slashes on every platform. Bundlers and the command line write native ones.
+  const directory = String.replace(configFileName, /[^/\\]*$/, "")
   return {
     configFile: Option.liftPredicate(configFileName, String.isNonEmpty),
     resolve: (path) => /^(?:[/\\]|[a-z]:)/i.test(path) ? path : directory + path,
