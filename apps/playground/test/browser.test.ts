@@ -107,6 +107,19 @@ layer(Chrome, { excludeTestServices: true, timeout: "60 seconds" })((it) => {
   )
 
   test(
+    "has the mapper on a dark ground, also after the build",
+    Effect.gen(function*() {
+      yield* open("#env", "PORT")
+      const grounds = yield* Page.evaluate(
+        Schema.Array(Schema.String),
+        () =>
+          Array.from(document.querySelectorAll("html, .workbench"), (part) => getComputedStyle(part).backgroundColor)
+      )
+      expect(grounds).toStrictEqual(["rgb(243, 247, 246)", "rgb(13, 37, 48)"])
+    })
+  )
+
+  test(
     "shows what someone types, and what is wrong with it",
     Effect.gen(function*() {
       yield* open("#env", "PORT")

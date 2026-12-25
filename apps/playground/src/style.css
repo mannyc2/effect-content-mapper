@@ -7,6 +7,15 @@
  */
 :root {
   color-scheme: light dark;
+  --code: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
+  --gutter: 5rem;
+  font: 0.9375rem / 1.5 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  background: var(--desk);
+  color: var(--ink);
+}
+
+/* Also declared for the part that is always dark, because a build for older browsers settles them where they are declared. */
+:root, .workbench {
   --desk: light-dark(#f3f7f6, #0d2530);
   --page: light-dark(#ffffff, #123240);
   --ink: light-dark(#17303b, #dfe9ec);
@@ -16,11 +25,6 @@
   --alias: light-dark(#b0307a, #f28fc7);
   --atom: light-dark(#a86400, #f0b35a);
   --error: light-dark(#c62828, #ff8f86);
-  --code: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
-  --gutter: 5rem;
-  font: 0.9375rem / 1.5 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
-  background: var(--desk);
-  color: var(--ink);
 }
 
 * { box-sizing: border-box; margin: 0; }
