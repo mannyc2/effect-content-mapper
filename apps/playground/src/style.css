@@ -1,52 +1,172 @@
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/atkinson-hyperlegible-mono";
+
+/*
+ * Two pages of a bilingual book lie on a desk, and the translator works in the dark below them. Color only says how a
+ * piece of the file became a piece of code, or that something is wrong.
+ */
 :root {
   color-scheme: light dark;
-  --text: light-dark(#1c1b19, #eceae5);
-  --quiet: light-dark(#5f5b54, #a8a399);
-  --page: light-dark(#fbfaf8, #171614);
-  --field: light-dark(#ffffff, #201f1c);
-  --line: light-dark(#d9d5cd, #3a3732);
-  --error: light-dark(#a3261b, #ff9c8f);
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  --desk: light-dark(#f3f7f6, #0d2530);
+  --page: light-dark(#ffffff, #123240);
+  --ink: light-dark(#17303b, #dfe9ec);
+  --quiet: light-dark(#4a626c, #9fb6be);
+  --line: light-dark(#cfdcdc, #2a4a57);
+  --verbatim: light-dark(#0a7ea4, #5cc4e6);
+  --alias: light-dark(#b0307a, #f28fc7);
+  --atom: light-dark(#a86400, #f0b35a);
+  --error: light-dark(#c62828, #ff8f86);
+  --code: "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace;
+  --gutter: 5rem;
+  font: 0.9375rem / 1.5 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  background: var(--desk);
+  color: var(--ink);
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; margin: 0; }
+body { min-height: 100dvh; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-body { margin: 0; background: var(--page); color: var(--text); }
+h2 { font-size: 1rem; font-weight: 600; }
+a { color: inherit; text-underline-offset: 0.2em; text-decoration-color: var(--quiet); }
+a:hover { text-decoration-color: currentColor; }
+ul { padding: 0; list-style: none; }
 
-main { max-width: 75rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
-
-h1 { margin: 0; font-size: 1.5rem; }
-
-header p { max-width: 42rem; margin: 0.5rem 0 1.75rem; color: var(--quiet); }
-
-h2, label { display: block; margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
-
-.panes { display: grid; gap: 1.5rem; }
-
-section { min-width: 0; }
-
-textarea, input:not([type]), pre {
-  width: 100%;
-  margin: 0 0 1rem;
-  padding: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--field);
+button, input, select {
+  font: inherit;
   color: inherit;
-  font: 0.875rem/1.55 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.25rem 0.625rem;
+}
+button { cursor: pointer; }
+button:hover { border-color: currentColor; }
+
+.page { display: flex; flex-direction: column; min-height: 100dvh; }
+
+/* The header */
+
+header {
+  display: grid;
+  grid-template: "title actions" auto "intro examples" auto / minmax(0, 44rem) 1fr;
+  gap: 0.25rem 3rem;
+  align-items: end;
+  padding: 1rem 1.5rem;
+}
+h1 { font-size: 1.375rem; font-weight: 700; letter-spacing: -0.01em; }
+header > p { grid-area: intro; color: var(--quiet); }
+nav, .actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 0.25rem 1.25rem; }
+nav { grid-area: examples; }
+nav a[aria-current] { font-weight: 600; text-decoration: none; }
+.actions p { color: var(--quiet); }
+
+/* The two pages */
+
+.translation {
+  display: grid;
+  grid-template: "file generated legend" auto "pages pages pages" 1fr / calc((100% + var(--gutter)) / 2) 1fr auto;
+  align-items: center;
+  gap: 0.5rem 0;
+  padding: 0 1.5rem 1.5rem;
+}
+.translation > input { grid-area: file; justify-self: start; width: 12rem; font-family: var(--code); }
+.translation > h2, .translation > select { grid-area: generated; justify-self: start; }
+.translation > ul { grid-area: legend; display: flex; gap: 1.25rem; color: var(--quiet); }
+
+.pages {
+  grid-area: pages;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--gutter);
+  height: clamp(14rem, 36dvh, 28rem);
+}
+.pages > .cm-editor { background: var(--page); border: 1px solid var(--line); height: 100%; min-height: 0; }
+.pages > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pages.outdated > .cm-editor + .cm-editor { opacity: 0.45; }
+.pages.outdated > svg { opacity: 0.2; }
+
+.verbatim { --kind: var(--verbatim); --kind-style: solid; }
+.alias { --kind: var(--alias); --kind-style: dashed; }
+.atom { --kind: var(--atom); --kind-style: dotted; }
+
+.piece {
+  text-decoration: underline var(--kind-style) var(--kind) 1.5px;
+  text-underline-offset: 0.25em;
+}
+/* What stands for a piece often has copies in it, so its line is lower. */
+.piece.atom { text-underline-offset: 0.45em; }
+.pages path.atom { translate: 0 0.2em; }
+.pointed { background: color-mix(in srgb, var(--kind) 18%, transparent); }
+.gap { display: inline-block; width: 2px; height: 1em; background: var(--kind); vertical-align: text-bottom; }
+
+.pages path { fill: none; stroke: var(--kind); stroke-width: 1.5; opacity: 0.4; }
+.pages path.alias { stroke-dasharray: 6 4; }
+.pages path.atom { stroke-dasharray: 1.5 4; stroke-linecap: round; }
+.pages path.pointed { stroke-width: 2; opacity: 1; background: none; }
+
+/* The mapper */
+
+.workbench {
+  color-scheme: dark;
+  background: var(--desk);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(0, 4fr);
+  gap: 1rem 2rem;
+  padding: 1.25rem 1.5rem 1.5rem;
+}
+.workbench section { display: flex; flex-direction: column; gap: 0.5rem; }
+.workbench .cm-editor { background: var(--page); }
+.side { display: flex; flex-direction: column; gap: 1.25rem; }
+.side li { overflow-wrap: anywhere; }
+.side code { font: 0.875rem var(--code); color: var(--error); }
+pre { font: 0.8125rem / 1.6 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* All editors */
+
+.cm-editor .cm-scroller { font: 0.84375rem / 1.6 var(--code); }
+.cm-editor .cm-content { padding: 0.75rem 0; }
+.cm-editor .cm-line { padding: 0 0.75rem 0 0.25rem; }
+.cm-editor .cm-gutters { background: none; border: 0; color: var(--quiet); opacity: 0.6; }
+.cm-editor.cm-focused { outline: 2px solid var(--ink); outline-offset: -1px; }
+.cm-editor .cm-cursor { border-left: 2px solid var(--ink); }
+.cm-editor .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--ink) 15%, transparent); }
+.cm-editor .cm-tooltip { background: var(--page); border: 1px solid var(--line); color: var(--ink); }
+.cm-editor .cm-diagnostic { font: 0.9375rem / 1.5 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif; }
+.cm-editor .cm-lintRange-error {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+  text-decoration: underline wavy var(--error) 1px;
+  text-underline-offset: 0.3em;
+}
+.comment { color: var(--quiet); }
+.keyword { font-weight: 700; }
+
+/* With enough room everything is in view, and only the mapper scrolls. */
+@media (width >= 56rem) and (height >= 44rem) {
+  .page { height: 100dvh; }
+  .workbench, .mapper, .mapper .editor { min-height: 0; }
+  .mapper .editor { flex: 1; }
+  .mapper .cm-editor { height: 100%; }
+  .side { min-height: 0; overflow: auto; }
 }
 
-textarea { resize: vertical; }
-
-pre { min-height: 8rem; overflow-x: auto; }
-
-:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-
-.toggle { display: flex; gap: 0.5rem; align-items: baseline; font-weight: 400; color: var(--quiet); }
-
-.problems { margin: 1rem 0 0; padding: 0; list-style: none; color: var(--error); font-size: 0.9rem; }
-
-@media (min-width: 56rem) {
-  .panes { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+/* Without room for two pages side by side, there is none for threads either. */
+@media (width < 56rem) {
+  header { grid-template: "title" auto "intro" auto "examples" auto "actions" auto / minmax(0, 1fr); padding-inline: 1rem; }
+  nav, .actions { justify-content: start; margin-top: 0.5rem; }
+  .actions p { order: 1; }
+  .translation {
+    grid-template: "file" auto "original" auto "generated" auto "translation" auto "legend" auto / minmax(0, 1fr);
+    padding-inline: 1rem;
+  }
+  .translation > h2 { margin-top: 0.5rem; }
+  .pages { display: contents; }
+  .pages > .cm-editor { grid-area: original; height: auto; max-height: 20rem; }
+  .pages > .cm-editor + .cm-editor { grid-area: translation; }
+  .pages > svg { display: none; }
+  .workbench { grid-template-columns: minmax(0, 1fr); padding-inline: 1rem; }
 }

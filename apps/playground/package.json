@@ -6,17 +6,29 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "effect-tsgo tsc",
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@effect/platform-browser": "4.2.2",
+    "@fontsource-variable/atkinson-hyperlegible-mono": "^6.0.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
+    "@lezer/highlight": "^1.2.5",
     "effect": "4.2.2",
     "effect-content-mapper": "workspace:*",
-    "env-content-mapper": "workspace:*"
+    "sucrase": "^3.35.1"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.80.0",
+    "@effect-browser/chromium": "0.4.0-alpha.1",
+    "@effect/platform-node": "4.2.2",
     "@effect/vitest": "4.2.2",
+    "effect-browser": "0.4.0-alpha.1",
     "typescript": "7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
