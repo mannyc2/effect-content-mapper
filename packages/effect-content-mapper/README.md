@@ -261,4 +261,5 @@ place:
 - TypeScript 7.1.2 kills a mapper that has not answered after five seconds. The server answers before it builds your layers, so
   only the time to load your code counts.
 - TypeScript sets no time limit on a transform. One that hangs, hangs `tsc`.
-- Tested with Node 22, 24 and 26. The library uses no Node API of its own, but Bun and Deno are untried.
+- Tested on Linux with Node 22, 24 and 26, and on Windows and macOS with Node 24. The library uses no Node API of its own, but
+  Bun and Deno are untried.

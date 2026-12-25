@@ -5,3 +5,4 @@ dist/
 .workspaces/
 .stryker-tmp/
 reports/
+*.tgz
