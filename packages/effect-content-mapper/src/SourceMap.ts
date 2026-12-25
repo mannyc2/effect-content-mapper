@@ -1,15 +1,21 @@
 /**
  * The `mappings` of a source map, which say where each piece of generated code comes from.
  *
- * [ECMA-426](https://tc39.es/ecma426/) packs them into a string, and this module reads and writes it. {@link Mappings}
- * does so as part of the JSON around it:
+ * [ECMA-426](https://tc39.es/ecma426/) packs them into a string, and this module reads and writes it.
  *
- * ```ts
- * const SourceMapJson = Schema.fromJsonString(Schema.Struct({ mappings: SourceMap.Mappings }))
+ * **Example** (Reading them as part of the JSON around them)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import * as SourceMap from "effect-content-mapper/SourceMap"
+ *
+ * const Json = Schema.fromJsonString(Schema.Struct({ mappings: SourceMap.Mappings }))
+ *
+ * Schema.decodeSync(Json)(`{"mappings":"IAKQ"}`).mappings[0]?.originalLine // => 5
  * ```
  */
-import * as Arr from "effect/Array"
-import * as Cause from "effect/Cause"
+// oxlint-disable typescript/no-non-null-assertion -- all of these indices exist, and to check that takes time in the innermost loops
+import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import { EncodingError } from "effect/encoding/EncodingError"
 import * as Order from "effect/Order"
@@ -17,6 +23,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as String from "effect/String"
 
 /** Where a piece of generated code starts, and what it comes from. It ends at the next one. Everything counts from zero. */
 export type Segment = Mapped | Unmapped
@@ -58,35 +65,55 @@ letters.forEach((letter, digit) => {
 /** Allocating a buffer takes longer than reading a small source map, so all that fit share this one. */
 const shared = new Uint8Array(2 ** 20)
 
-/** The last number that {@link readNumber} read. Returning an object with both results is slow until V8 optimizes it. */
-let value = 0
-
-/**
- * Reads a number, adds it to `previous`, which gives {@link value}, and returns where it ends. If the value cannot be a
- * place, that is past the last byte. Nothing can be read there, so {@link decode} only checks how a segment ends.
- */
-const readNumber = (bytes: Uint8Array, start: number, previous: number): number => {
-  let end = start
-  let number = 0
-  let scale = 1
-  let digit: number
-  do {
-    digit = digits[bytes[end++]!]!
-    // Any number of zeros may follow, for which the scale becomes infinite.
-    if ((digit & 31) !== 0) number += (digit & 31) * scale
-    scale *= 32
-  } while (digit & 32)
-  // The lowest bit is the sign. Minus zero stands for the lowest number there is.
-  value = (number & 1) === 0 ? previous + number / 2 : previous - ((number - 1) / 2 || 2 ** 31)
-  return digit < 32 && value >= 0 && value < 2 ** 31 ? end : bytes.length
-}
-
-const isSeparator = (byte: number | undefined) => byte === comma || byte === semicolon
-
 const byPlace = Order.combine(
   Order.mapInput(Order.Number, (_: Segment) => _.line),
   Order.mapInput(Order.Number, (_: Segment) => _.column)
 )
+
+/** Reads numbers one after the other. */
+class Reader {
+  readonly bytes: Uint8Array
+  /** Where the next number starts. */
+  position = 0
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes
+  }
+
+  /**
+   * Reads a number, and adds it to the one before. If the sum cannot be a place, the reader moves past the last byte.
+   * Nothing can be read there, so {@link decode} only has to check how a segment ends.
+   */
+  next(previous: number): number {
+    const { bytes } = this
+    let end = this.position
+    let number = 0
+    let scale = 1
+    let digit: number
+    do {
+      digit = digits[bytes[end++]!]!
+      // Any number of zeros may follow, for which the scale becomes infinite.
+      if ((digit & 31) !== 0) number += (digit & 31) * scale
+      scale *= 32
+    } while (digit & 32)
+    // The lowest bit is the sign. Minus zero stands for the lowest number there is.
+    const sum = (number & 1) === 0 ? previous + number / 2 : previous - ((number - 1) / 2 || 2 ** 31)
+    this.position = digit < 32 && sum >= 0 && sum < 2 ** 31 ? end : bytes.length
+    return sum
+  }
+
+  isAtSeparator(): boolean {
+    const byte = this.bytes[this.position]
+    return byte === comma || byte === semicolon
+  }
+
+  /** Moves past a separator, if it comes next. */
+  skip(separator: number): boolean {
+    const isNext = this.bytes[this.position] === separator
+    if (isNext) this.position++
+    return isNext
+  }
+}
 
 /** Gives segments in the order of the generated code. Fails for anything the standard does not allow. */
 export const decode = (mappings: string): Result.Result<ReadonlyArray<Segment>, EncodingError> => {
@@ -95,6 +122,7 @@ export const decode = (mappings: string): Result.Result<ReadonlyArray<Segment>, 
   encoder.encodeInto(mappings, bytes)
   bytes[length] = semicolon
 
+  const reader = new Reader(bytes)
   const segments: Array<Segment> = []
   let isSorted = true
   // All but the line are written as the difference to the segment before.
@@ -102,59 +130,73 @@ export const decode = (mappings: string): Result.Result<ReadonlyArray<Segment>, 
   let originalLine = 0
   let originalColumn = 0
   let name = 0
-  for (let line = 0, start = 0; start < length; line++) {
-    if (bytes[start] === semicolon) {
-      start++
-      continue
-    }
+  for (let line = 0; reader.position < length; line++) {
+    if (reader.skip(semicolon)) continue
     let column = 0
     do {
-      let end = readNumber(bytes, start, column)
+      const start = reader.position
+      const previous = column
+      column = reader.next(previous)
       // Within a line, segments may go back.
-      if (value < column) isSorted = false
-      column = value
-      if (isSeparator(bytes[end])) segments.push({ line, column })
-      else {
-        end = readNumber(bytes, end, source)
-        source = value
-        end = readNumber(bytes, end, originalLine)
-        originalLine = value
-        end = readNumber(bytes, end, originalColumn)
-        originalColumn = value
-        if (isSeparator(bytes[end])) segments.push({ line, column, source, originalLine, originalColumn })
-        else {
-          end = readNumber(bytes, end, name)
-          name = value
-          if (!isSeparator(bytes[end])) {
-            const [segment] = mappings.slice(start, start + 40).split(/[,;]/)
-            const message = `Invalid segment "${segment}" at ${start}`
-            return Result.fail(new EncodingError({ module: "SourceMap", kind: "Decode", input: mappings, message }))
-          }
-          segments.push({ line, column, source, originalLine, originalColumn, name })
-        }
+      if (column < previous) isSorted = false
+      if (reader.isAtSeparator()) {
+        segments.push({ line, column })
+        continue
       }
-      start = end + 1
-    } while (bytes[start - 1] === comma)
+      source = reader.next(source)
+      originalLine = reader.next(originalLine)
+      originalColumn = reader.next(originalColumn)
+      if (reader.isAtSeparator()) {
+        segments.push({ line, column, source, originalLine, originalColumn })
+        continue
+      }
+      name = reader.next(name)
+      if (!reader.isAtSeparator()) return Result.fail(invalidSegment(mappings, start))
+      segments.push({ line, column, source, originalLine, originalColumn, name })
+    } while (reader.skip(comma))
+    reader.skip(semicolon)
   }
-  return Result.succeed(isSorted ? segments : Arr.sort(segments, byPlace))
+  return Result.succeed(isSorted ? segments : Array.sort(segments, byPlace))
 }
 
-/** Writes a number into the shared buffer, and returns where it ends. */
-const writeNumber = (start: number, number: number): number => {
-  let end = start
-  let rest = (number < 0 ? -number << 1 | 1 : number << 1) >>> 0
-  while (rest > 31) {
-    shared[end++] = letters[rest & 31 | 32]!
-    rest >>>= 5
-  }
-  shared[end++] = letters[rest]!
-  return end
+const invalidSegment = (mappings: string, start: number) => {
+  const [segment] = String.split(String.slice(mappings, start, start + 40), /[,;]/)
+  const message = `Invalid segment "${segment}" at ${start}`
+  return new EncodingError({ module: "SourceMap", kind: "Decode", input: mappings, message })
 }
 
-/** Takes segments in the order of the generated code. */
+/** Writes into the shared buffer, which becomes text whenever it is full. */
+class Writer {
+  text = ""
+  end = 0
+
+  /** Writes what separates a segment from the one before, and makes room for five numbers of up to seven digits. */
+  separator(byte: number): void {
+    if (this.end > shared.length - 36) this.flush()
+    shared[this.end++] = byte
+  }
+
+  number(number: number): void {
+    let end = this.end
+    let rest = (number < 0 ? -number << 1 | 1 : number << 1) >>> 0
+    while (rest > 31) {
+      shared[end++] = letters[rest & 31 | 32]!
+      rest >>>= 5
+    }
+    shared[end++] = letters[rest]!
+    this.end = end
+  }
+
+  flush(): string {
+    this.text += decoder.decode(shared.subarray(0, this.end))
+    this.end = 0
+    return this.text
+  }
+}
+
+/** Takes segments in any order, and is fastest for that of the generated code. */
 export const encode = (segments: ReadonlyArray<Segment>): string => {
-  let mappings = ""
-  let end = 0
+  const writer = new Writer()
   let line = 0
   let column = 0
   let source = 0
@@ -162,37 +204,27 @@ export const encode = (segments: ReadonlyArray<Segment>): string => {
   let originalColumn = 0
   let name = 0
   // With an iterator, writing a large source map takes up to twice as long.
-  let next = 0
-  while (next < segments.length) {
-    // A comma and five numbers of up to seven digits must fit.
-    if (end > shared.length - 36) {
-      mappings += decoder.decode(shared.subarray(0, end))
-      end = 0
-    }
-    const segment = segments[next]!
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index]!
+    if (segment.line < line) return encode(Array.sort(segments, byPlace))
     if (segment.line > line) {
-      shared[end++] = semicolon
-      line++
+      for (; line < segment.line; line++) writer.separator(semicolon)
       column = 0
-      continue
-    }
-    if (segment.line < line) throw new Cause.IllegalArgumentError("Segments are not in the order of the generated code")
-    if (next > 0 && segments[next - 1]!.line === line) shared[end++] = comma
-    next++
-    end = writeNumber(end, segment.column - column)
+    } else if (index > 0) writer.separator(comma)
+    writer.number(segment.column - column)
     column = segment.column
     if (segment.source === undefined) continue
-    end = writeNumber(end, segment.source - source)
+    writer.number(segment.source - source)
     source = segment.source
-    end = writeNumber(end, segment.originalLine - originalLine)
+    writer.number(segment.originalLine - originalLine)
     originalLine = segment.originalLine
-    end = writeNumber(end, segment.originalColumn - originalColumn)
+    writer.number(segment.originalColumn - originalColumn)
     originalColumn = segment.originalColumn
     if (segment.name === undefined) continue
-    end = writeNumber(end, segment.name - name)
+    writer.number(segment.name - name)
     name = segment.name
   }
-  return mappings + decoder.decode(shared.subarray(0, end))
+  return writer.flush()
 }
 
 /** The string in a source map, as segments. */

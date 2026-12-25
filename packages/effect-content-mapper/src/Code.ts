@@ -1,33 +1,76 @@
 /**
  * Generated TypeScript that remembers where it came from.
+ *
+ * Code is an immutable value. Build it from templates with {@link make}, then nest, reorder and reuse it. Offsets are
+ * worked out when it is rendered, so the mistakes TypeScript rejects, such as overlapping or unordered mappings, cannot
+ * be written down.
+ *
+ * **Example** (Renaming something for TypeScript, but not in its errors)
+ *
+ * ```ts import.meta.vitest
+ * import { Code, Mapping, SourceFile } from "effect-content-mapper"
+ * import { Result } from "effect"
+ *
+ * const file = new SourceFile.SourceFile({ path: "/a.txt", text: "user-id: 42" })
+ * const code = Code.make`const ${Code.alias("userId", { start: 0, end: 7 })} = ${{ start: 9, end: 11 }}`
+ *
+ * const lines = Mapping.annotate(Result.getOrThrow(Code.render(code, file)), file).split("\n")
+ * lines // => ["const userId = 42", "      ^^^^^^ 0:0 user-id (alias)", "               ^^ 0:9 42"]
+ * ```
  */
+import * as Array from "effect/Array"
 import * as Cause from "effect/Cause"
+import * as Data from "effect/Data"
+import { dual } from "effect/Function"
+import * as Option from "effect/Option"
+import * as Pipeable from "effect/Pipeable"
+import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import * as String from "effect/String"
 import type { Diagnostic } from "./Diagnostic.ts"
 import * as Features from "./Features.ts"
-import type { Directive, MappedOutput, Mapping } from "./Protocol.ts"
+import type { HiddenErrors, Kind, MappedCode, Mapping } from "./Mapping.ts"
 import type { SourceFile } from "./SourceFile.ts"
 import * as Span from "./Span.ts"
 
-/**
- * No piece has half a character, such as one left by cutting a string. TypeScript cannot read them, and accepts no
- * position between two halves. The replacement is as long as what it replaces.
- */
-type Piece =
-  | { readonly _tag: "Text"; readonly text: string }
-  | {
-    readonly _tag: "Mapped"
-    readonly kind: Mapping["kind"]
-    /** `undefined` copies the original. */
+type Piece = Data.TaggedEnum<{
+  /** Code the mapper made up. */
+  Text: { readonly text: string }
+  /** Code for a part of the original file. Without a text of its own, it is a copy. */
+  Mapped: {
+    readonly kind: Kind
     readonly text: string | undefined
     readonly span: Span.Span
     readonly features: Features.Features
   }
-  | { readonly _tag: "Fragment"; readonly fragment: Fragment }
-  | { readonly _tag: "RegionStart" }
-  | { readonly _tag: "RegionEnd"; readonly unused: Diagnostic | undefined }
+  /** Code from `effect/Codegen` that {@link inModule} has not written yet. */
+  Fragment: { readonly fragment: Fragment }
+  /** Code whose type errors are hidden. There is no other such code inside. */
+  ErrorsHidden: { readonly code: Code; readonly unused: Diagnostic | undefined }
+}>
+const Piece = Data.taggedEnum<Piece>()
+
+/** Generated code, made with {@link make} and piped through the functions of this module. */
+export class Code extends Pipeable.Class {
+  /** @internal */
+  readonly pieces: ReadonlyArray<Piece>
+
+  /** @internal */
+  constructor(pieces: ReadonlyArray<Piece>) {
+    super()
+    this.pieces = pieces
+  }
+
+  /** Inside a plain template string, code would lose its mappings, or become "[object Object]". */
+  override toString(): never {
+    // oxlint-disable-next-line effect/noThrowStatement -- JavaScript calls this without asking for a result
+    throw new Cause.IllegalArgumentError("Code cannot be converted to a string. Use it inside a Code.make template.")
+  }
+}
 
 /**
- * What can be written inside a {@link make} template.
+ * What can be written inside a template.
  *
  * A string or number becomes generated text. A span copies that part of the original file, character by character. It is
  * the only kind of mapping TypeScript writes edits through, so rename and quick fixes work there and nowhere else.
@@ -35,7 +78,7 @@ type Piece =
 export type Input = Code | Span.Span | Fragment | string | number | ReadonlyArray<Input>
 
 /**
- * An import or another fragment made with `effect/Codegen`. Code that has one needs {@link Code.inModule}.
+ * An import or another fragment made with `effect/Codegen`. Code that has one needs {@link inModule}.
  *
  * `Codegen` is experimental. This and {@link Module} describe the little of it that is needed by shape, so a change there
  * cannot break mappers that do not use it.
@@ -56,160 +99,26 @@ export interface Module {
   }
 }
 
-const plain = (text: string): Piece => ({ _tag: "Text", text: text.toWellFormed() })
-
-const mapped = (kind: Mapping["kind"], text: string | undefined, { end, start }: Span.Span): Piece => ({
-  _tag: "Mapped",
-  kind,
-  text: text?.toWellFormed(),
-  span: Span.make(start, end),
-  features: Features.all
-})
-
 /**
- * A fragment of generated code.
- *
- * It is immutable. Offsets are worked out when it is rendered, so fragments can be nested, reordered and reused, and the
- * mistakes TypeScript rejects (overlapping, unordered or mismatched mappings) cannot be written down.
+ * Text without half characters, such as one left by cutting a string. TypeScript cannot read them, and accepts no
+ * position between two halves. The replacement is as long as what it replaces.
  */
-export class Code {
-  /** @internal */
-  readonly pieces: ReadonlyArray<Piece>
+const plain = (text: string): Piece => Piece.Text({ text: String.toWellFormed(text) })
 
-  /** @internal */
-  constructor(pieces: ReadonlyArray<Piece>) {
-    this.pieces = pieces
-  }
-
-  /** Limits every mapping inside to a set of editor features. A mapping limited twice keeps what both allow. */
-  withFeatures(features: Features.Features): Code {
-    return new Code(this.pieces.map((piece) =>
-      piece._tag === "Mapped"
-        ? { ...piece, features: Features.intersection(piece.features, features) }
-        : piece
-    ))
-  }
-
-  /** Hides type errors, like `// @ts-ignore` for a region of any size. */
-  ignoreErrors(): Code {
-    return this.#hideErrors(undefined)
-  }
-
-  /**
-   * Hides type errors, and reports `unused` when there are none, like `// @ts-expect-error`. Its span is the directive
-   * the user wrote.
-   */
-  expectErrors(unused: Diagnostic): Code {
-    return this.#hideErrors(unused)
-  }
-
-  #hideErrors(unused: Diagnostic | undefined): Code {
-    if (this.pieces.some((piece) => piece._tag === "RegionStart")) {
-      throw new Cause.IllegalArgumentError("Code that ignores or expects errors cannot be nested")
-    }
-    return new Code([{ _tag: "RegionStart" }, ...this.pieces, { _tag: "RegionEnd", unused }])
-  }
-
-  /**
-   * Adds the imports and declarations of an `effect/Codegen` module in front.
-   *
-   * `Codegen` picks names that do not clash. Tell the module which names the user chose, and an import that would hide
-   * one is renamed:
-   *
-   * ```ts
-   * const Config = Codegen.importNamed("effect", "Config")
-   *
-   * Code.make`export const ${key} = ${Config}.Int("PORT")`.inModule(new Codegen.Module(["PORT"]))
-   * ```
-   *
-   * A module can also declare Effect schemas, with `addSchemas`. Create a new one for every file.
-   */
-  inModule(module: Module): Code {
-    // Fragments are rendered together, because only then do they agree on names.
-    const fragments = this.pieces.flatMap((piece) => piece._tag === "Fragment" ? [piece.fragment] : [])
-    const { body, declarations, imports, roots } = module.finalize(fragments)
-    const texts = roots.values()
-    return new Code([
-      ...[...imports, ...declarations.flatMap((_) => _.fragments)].map((line) => plain(`${line}\n`)),
-      ...this.pieces.map((piece) => piece._tag === "Fragment" ? plain(texts.next().value!) : piece),
-      ...body.map((part) => plain(`\n${part}`))
-    ])
-  }
-
-  /** Computes every offset. Throws when a span is not part of the file, which is a bug in the mapper. */
-  render(file: SourceFile): Omit<MappedOutput, "extension"> {
-    let text = ""
-    let regionStart = 0
-    const mappings: Array<Mapping> = []
-    const diagnosticDirectives: Array<Directive> = []
-    for (const piece of this.pieces) {
-      const start = text.length
-      switch (piece._tag) {
-        case "Text":
-          text += piece.text
-          break
-        case "Mapped": {
-          const { features, kind, span } = piece
-          const inside = file.clamp(span)
-          if (inside.start !== span.start || inside.end !== span.end) {
-            throw new Cause.IllegalArgumentError(
-              `The span [${span.start}, ${span.end}) is not inside ${file.path}, or cuts a character in half`
-            )
-          }
-          text += piece.text ?? file.slice(span)
-          addMapping(mappings, { kind, generated: Span.make(start, text.length), original: span, features })
-          break
-        }
-        case "Fragment":
-          throw new Cause.IllegalArgumentError("Code from effect/Codegen needs inModule around it")
-        case "RegionStart":
-          regionStart = start
-          break
-        case "RegionEnd":
-          diagnosticDirectives.push({ generated: Span.make(regionStart, start), unused: piece.unused })
-          break
-      }
-    }
-    return { text, mappings, diagnosticDirectives }
-  }
-
-  /** Inside a plain template string, code would lose its mappings, or become "[object Object]". */
-  toString(): never {
-    throw new Cause.IllegalArgumentError("Code cannot be converted to a string. Use it inside a Code.make template.")
-  }
-}
-
-const isEmptyCopy = ({ kind, original }: Mapping) => kind === "verbatim" && original.start === original.end
-
-const addMapping = (mappings: Array<Mapping>, next: Mapping) => {
-  const previous = mappings.at(-1)
-  const follows = previous !== undefined && previous.generated.end === next.generated.start &&
-    previous.original.end === next.original.start
-  if (follows) {
-    // An empty copy next to another mapping says nothing new, and TypeScript finds the empty one first when both start
-    // together, so an alias after it would lose its name. An empty copy on its own is kept: it is where completion goes
-    // in an expression that has not been written yet.
-    if (isEmptyCopy(next)) return
-    if (isEmptyCopy(previous)) mappings.pop()
-    else if (previous.kind === "verbatim" && next.kind === "verbatim" && previous.features === next.features) {
-      // Neighbouring copies are one mapping, so an editor selection can cross the seam.
-      mappings.pop()
-      mappings.push({
-        ...next,
-        generated: Span.make(previous.generated.start, next.generated.end),
-        original: Span.make(previous.original.start, next.original.end)
-      })
-      return
-    }
-  }
-  mappings.push(next)
-}
+const mapped = (kind: Kind, text: string | undefined, { end, start }: Span.Span): Piece =>
+  Piece.Mapped({
+    kind,
+    text: text === undefined ? undefined : String.toWellFormed(text),
+    // Not the span that was given, which may be a node of a parser and hold on to its whole tree.
+    span: Span.make(start, end),
+    features: Features.all
+  })
 
 const toPieces = (input: Input): ReadonlyArray<Piece> => {
-  if (typeof input === "string" || typeof input === "number") return [plain(String(input))]
+  if (Predicate.isString(input) || Predicate.isNumber(input)) return [plain(`${input}`)]
   if (input instanceof Code) return input.pieces
   if (Span.isSpan(input)) return [mapped("verbatim", undefined, input)]
-  return "_tag" in input ? [{ _tag: "Fragment", fragment: input }] : input.flatMap(toPieces)
+  return "_tag" in input ? [Piece.Fragment({ fragment: input })] : Array.flatMap(input, toPieces)
 }
 
 /**
@@ -220,11 +129,17 @@ const toPieces = (input: Input): ReadonlyArray<Piece> => {
  * ```
  */
 export const make = (strings: TemplateStringsArray, ...values: ReadonlyArray<Input>): Code =>
-  new Code(strings.flatMap((text, index) => [plain(text), ...toPieces(values[index] ?? "")]))
+  new Code(Array.flatMap(strings, (text, index) => [plain(text), ...toPieces(values[index] ?? [])]))
 
 /** Puts a separator between pieces of code. */
-export const join = (inputs: ReadonlyArray<Input>, separator: Input): Code =>
-  new Code(inputs.flatMap((input, index) => [...toPieces(index === 0 ? "" : separator), ...toPieces(input)]))
+export const join: {
+  (separator: Input): (self: ReadonlyArray<Input>) => Code
+  (self: ReadonlyArray<Input>, separator: Input): Code
+} = dual(
+  2,
+  (self: ReadonlyArray<Input>, separator: Input): Code =>
+    new Code(Array.flatMap(self, (input, index) => [...toPieces(index === 0 ? [] : separator), ...toPieces(input)]))
+)
 
 /**
  * Generated text that stands for part of the original file as a whole.
@@ -236,6 +151,169 @@ export const atom = (text: string, span: Span.Span): Code => new Code([mapped("a
 /**
  * A generated name for something the original file calls by another name.
  *
- * TypeScript puts the original name in its messages: `Cannot find name 'user-id'`, not `Cannot find name 'userId'`.
+ * TypeScript puts the original name in its messages: `Cannot find name 'user-id'`, not `Cannot find name 'userId'`. If
+ * both names are the same, this is a copy.
  */
 export const alias = (name: string, span: Span.Span): Code => new Code([mapped("alias", name, span)])
+
+/** Changes every piece, including those whose errors are hidden. */
+const mapPieces = (self: Code, f: (piece: Piece) => Piece): Code =>
+  new Code(Array.map(self.pieces, (piece) =>
+    Piece.$is("ErrorsHidden")(piece)
+      ? Piece.ErrorsHidden({ ...piece, code: mapPieces(piece.code, f) })
+      : f(piece)))
+
+/** The pieces as if no errors were hidden. */
+const visible = (self: Code): ReadonlyArray<Piece> =>
+  Array.flatMap(self.pieces, (piece) => Piece.$is("ErrorsHidden")(piece) ? piece.code.pieces : [piece])
+
+/** Limits every mapping inside to a set of editor features. A mapping limited twice keeps what both allow. */
+export const withFeatures: {
+  (features: Features.Features): (self: Code) => Code
+  (self: Code, features: Features.Features): Code
+} = dual(2, (self: Code, features: Features.Features): Code =>
+  mapPieces(self, (piece) =>
+    Piece.$is("Mapped")(piece)
+      ? Piece.Mapped({ ...piece, features: Features.intersection(piece.features, features) })
+      : piece))
+
+const hideErrors = (self: Code, unused: Diagnostic | undefined): Code =>
+  // TypeScript refuses hidden errors inside hidden errors, so the outer limit replaces those within.
+  new Code([Piece.ErrorsHidden({ code: new Code(visible(self)), unused })])
+
+/** Hides type errors, like `// @ts-ignore` for a region of any size. */
+export const ignoreErrors = (self: Code): Code => hideErrors(self, undefined)
+
+/**
+ * Hides type errors, and reports `unused` when there are none, like `// @ts-expect-error`. Its span is the directive the
+ * user wrote.
+ */
+export const expectErrors: {
+  (unused: Diagnostic): (self: Code) => Code
+  (self: Code, unused: Diagnostic): Code
+} = dual(2, (self: Code, unused: Diagnostic): Code => hideErrors(self, unused))
+
+/**
+ * Writes the fragments of an `effect/Codegen` module, and adds its imports and declarations in front.
+ *
+ * `Codegen` picks names that do not clash. Tell the module which names the user chose, and an import that would hide one
+ * is renamed. A module can also declare Effect schemas, with `addSchemas`. Create a new one for every file.
+ *
+ * **Example** (Importing something that the file also uses as a name)
+ *
+ * ```ts import.meta.vitest
+ * import { Codegen, Result } from "effect"
+ * import { Code, SourceFile } from "effect-content-mapper"
+ *
+ * const file = new SourceFile.SourceFile({ path: "/app.env", text: "Config=1" })
+ * const Config = Codegen.importNamed("effect", "Config")
+ * const code = Code.make`export const ${{ start: 0, end: 6 }} = ${Config}.Int("Config")`.pipe(
+ *   Code.inModule(new Codegen.Module(["Config"]))
+ * )
+ *
+ * const { text } = Result.getOrThrow(Code.render(code, file))
+ * text.split("\n") // => ['import { Config as Config1 } from "effect"', 'export const Config = Config1.Int("Config")']
+ * ```
+ */
+export const inModule: {
+  (module: Module): (self: Code) => Code
+  (self: Code, module: Module): Code
+} = dual(2, (self: Code, module: Module): Code => {
+  // Fragments are written together, because only then do they agree on names.
+  const fragments = Array.map(Array.filter(visible(self), Piece.$is("Fragment")), (piece) => piece.fragment)
+  const { body, declarations, imports, roots } = module.finalize(fragments)
+  const texts = new Map(Array.zip(fragments, roots))
+  const written = mapPieces(self, (piece) =>
+    Piece.$is("Fragment")(piece)
+      ? plain(Option.getOrThrow(Option.fromUndefinedOr(texts.get(piece.fragment))))
+      : piece)
+  return new Code([
+    ...Array.map([...imports, ...Array.flatMap(declarations, (_) => _.fragments)], (line) => plain(`${line}\n`)),
+    ...written.pieces,
+    ...Array.map(body, (part) => plain(`\n${part}`))
+  ])
+})
+
+/** A mistake in a mapper that shows when its code is rendered. The server reports it like a crash. */
+export class RenderError extends Schema.TaggedError<RenderError, { readonly brand: unique symbol }>()("RenderError", {
+  message: Schema.String
+}) {}
+
+/** Works out where every piece of code is. */
+export const render: {
+  (file: SourceFile): (self: Code) => Result.Result<MappedCode, RenderError>
+  (self: Code, file: SourceFile): Result.Result<MappedCode, RenderError>
+} = dual(2, (self: Code, file: SourceFile): Result.Result<MappedCode, RenderError> => {
+  const mistake = Array.findFirst(visible(self), (piece) => findMistake(piece, file))
+  if (Option.isSome(mistake)) return Result.fail(new RenderError({ message: mistake.value }))
+  const draft: Draft = { text: "", mappings: [], hiddenErrors: [] }
+  write(draft, self, file)
+  return Result.succeed(draft)
+})
+
+/** What keeps a piece from being rendered, if anything. */
+const findMistake = (piece: Piece, file: SourceFile): Option.Option<string> => {
+  if (Piece.$is("Fragment")(piece)) return Option.some("Code from effect/Codegen needs Code.inModule around it")
+  if (!Piece.$is("Mapped")(piece)) return Option.none()
+  const { end, start } = piece.span
+  const inside = file.clamp(piece.span)
+  return inside.start === start && inside.end === end
+    ? Option.none()
+    : Option.some(`The span [${start}, ${end}) is not inside ${file.path}, or cuts a character in half`)
+}
+
+interface Draft {
+  text: string
+  readonly mappings: Array<Mapping>
+  readonly hiddenErrors: Array<HiddenErrors>
+}
+
+/** Adds code to what is written already. */
+const write = (draft: Draft, { pieces }: Code, file: SourceFile): void => {
+  for (const piece of pieces) {
+    const start = draft.text.length
+    if (Piece.$is("Text")(piece)) draft.text += piece.text
+    else if (Piece.$is("Mapped")(piece)) {
+      const { features, span } = piece
+      const original = file.slice(span)
+      const text = piece.text ?? original
+      draft.text += text
+      addMapping(draft.mappings, {
+        kind: piece.kind === "alias" && text === original ? "verbatim" : piece.kind,
+        generated: Span.make(start, draft.text.length),
+        original: span,
+        features
+      })
+    } else if (Piece.$is("ErrorsHidden")(piece)) {
+      write(draft, piece.code, file)
+      draft.hiddenErrors.push({ generated: Span.make(start, draft.text.length), unused: piece.unused })
+    }
+  }
+}
+
+const addMapping = (mappings: Array<Mapping>, next: Mapping) => {
+  const joined = Option.flatMap(Array.last(mappings), (previous) => merge(previous, next))
+  if (Option.isSome(joined)) mappings.splice(-1, 1, joined.value)
+  else mappings.push(next)
+}
+
+const isEmptyCopy = ({ kind, original }: Mapping) => kind === "verbatim" && Span.length(original) === 0
+
+/** Makes one mapping of two that touch on both sides, if it says all that they say. */
+const merge = (previous: Mapping, next: Mapping): Option.Option<Mapping> => {
+  const touch = previous.generated.end === next.generated.start && previous.original.end === next.original.start
+  if (!touch) return Option.none()
+  // An empty copy next to another mapping says nothing new, and TypeScript finds the empty one first when both start
+  // together, so an alias after it would lose its name. An empty copy on its own is kept: it is where completion goes in
+  // an expression that has not been written yet.
+  if (isEmptyCopy(next)) return Option.some(previous)
+  if (isEmptyCopy(previous)) return Option.some(next)
+  // An editor selection can cross the seam between neighbouring copies if they are one mapping.
+  return previous.kind === "verbatim" && next.kind === "verbatim" && previous.features === next.features
+    ? Option.some({
+      ...next,
+      generated: Span.make(previous.generated.start, next.generated.end),
+      original: Span.make(previous.original.start, next.original.end)
+    })
+    : Option.none()
+}

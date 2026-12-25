@@ -13,6 +13,7 @@ import * as DevTools from "effect/devtools/DevTools"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
+import * as String from "effect/String"
 
 /**
  * Connects to devtools when `CONTENT_MAPPER_DEVTOOLS` is set, and does nothing otherwise. The value is an address such as
@@ -23,7 +24,7 @@ export const layer: Layer.Layer<never> = Layer.unwrap(
     Effect.orDie,
     Effect.map(Option.match({
       onNone: () => Layer.empty,
-      onSome: (value) => DevTools.layer(value.startsWith("ws") ? value : undefined)
+      onSome: (value) => DevTools.layer(String.startsWith(value, "ws") ? value : undefined)
     }))
   )
 )

@@ -4,116 +4,104 @@
  * TypeScript packs positions into tuples. The schemas here unpack them, so nothing else in this library has to know the
  * wire format. `typescript/schemas/contentmapper.schema.json` describes it.
  */
+import * as Array from "effect/Array"
 import * as Rpc from "effect/rpc/Rpc"
 import * as RpcGroup from "effect/rpc/RpcGroup"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import { Diagnostic, OptionDiagnostic } from "./Diagnostic.ts"
+import * as String from "effect/String"
+import * as Diagnostic from "./Diagnostic.ts"
 import * as Features from "./Features.ts"
+import type { HiddenErrors } from "./Mapping.ts"
 import * as Span from "./Span.ts"
+import { Extension } from "./VirtualFile.ts"
 
 /** TypeScript 7.1 crashes at an empty message, and gives up on a mapper that sends half a character. */
 const Message = Schema.String.pipe(Schema.decodeTo(
   Schema.String,
   SchemaTransformation.transform({
     decode: (message) => message,
-    encode: (message) => message.toWellFormed() || "Unknown error"
+    encode: (message) => String.toWellFormed(message) || "Unknown error"
   })
 ))
 
-/** How TypeScript parses generated code. */
-export const Extension = Schema.Literals([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json"])
-export type Extension = typeof Extension.Type
+/** TypeScript writes a span as a start and a length. */
+const spanOf = (start: number, length: number): Span.Span => Span.make(start, start + length)
 
 const kinds = ["verbatim", "atom", "alias"] as const
 
-/** A piece of generated code, and the part of the original file behind it. */
-export interface Mapping {
-  /** Verbatim text is the same on both sides, an atom stands for a part as a whole, and an alias renames it. */
-  readonly kind: typeof kinds[number]
-  readonly generated: Span.Span
-  readonly original: Span.Span
-  readonly features: Features.Features
-}
-
+/** `[generated start, generated length, original start, original length, kind, features]` */
 export const Mapping = Schema.Tuple([
   Schema.Int,
   Schema.Int,
   Schema.Int,
   Schema.Int,
-  Schema.Literals([0, 1, 2]),
-  Schema.optionalKey(Schema.Int)
+  Schema.Literals([0, 1, 2]).transform(kinds),
+  Schema.optionalKey(Features.Features)
 ]).pipe(Schema.decodeTo(
   Schema.Struct({
     kind: Schema.Literals(kinds),
     generated: Span.Span,
     original: Span.Span,
-    features: Features.Features
+    features: Schema.toType(Features.Features)
   }),
   SchemaTransformation.transform({
     decode: ([generated, generatedLength, original, originalLength, kind, features = Features.all]) => ({
-      kind: kinds[kind],
-      generated: Span.make(generated, generated + generatedLength),
-      original: Span.make(original, original + originalLength),
+      kind,
+      generated: spanOf(generated, generatedLength),
+      original: spanOf(original, originalLength),
       features
     }),
     encode: ({ features, generated, kind, original }) => {
-      const segment = [
-        generated.start,
-        generated.end - generated.start,
-        original.start,
-        original.end - original.start,
-        kinds.indexOf(kind) as 0 | 1 | 2
-      ] as const
+      const mapping = [generated.start, Span.length(generated), original.start, Span.length(original), kind] as const
       // Left out when it says nothing, so that features of later versions of TypeScript are included too.
-      return features === Features.all ? segment : [...segment, features] as const
+      return features === Features.all ? mapping : [...mapping, features] as const
     }
   })
 ))
 
-/** Generated code whose type errors are hidden. */
-export interface Directive {
-  readonly generated: Span.Span
-  /** Reported when there were no errors to hide. */
-  readonly unused: Diagnostic | undefined
-}
+/**
+ * `[0, 0, start, end, 0]` hides the errors in a range of generated code. `[start, length, start, end, 1, index]` does
+ * too, and reports a diagnostic at the first two when there is nothing to hide.
+ */
+const Directive = Schema.Tuple([
+  Schema.Int,
+  Schema.Int,
+  Schema.Int,
+  Schema.Int,
+  Schema.Literals([0, 1]),
+  Schema.optionalKey(Schema.Int)
+])
 
-const Directives = Schema.Struct({
+const DiagnosticDirectives = Schema.Struct({
   unusedExpectDirectiveDiagnostics: Schema.Array(Schema.Struct({ code: Schema.Int, messageText: Message })),
-  directives: Schema.Array(Schema.Tuple([
-    Schema.Int,
-    Schema.Int,
-    Schema.Int,
-    Schema.Int,
-    Schema.Literals([0, 1]),
-    Schema.optionalKey(Schema.Int)
-  ]))
+  directives: Schema.Array(Directive)
 }).pipe(Schema.decodeTo(
-  Schema.Array(Schema.Struct({ generated: Span.Span, unused: Schema.UndefinedOr(Schema.toType(Diagnostic)) })),
+  Schema.Array(Schema.Struct({
+    generated: Span.Span,
+    unused: Schema.UndefinedOr(Schema.toType(Diagnostic.Diagnostic))
+  })),
   SchemaTransformation.transform({
-    decode: ({ directives, unusedExpectDirectiveDiagnostics }): ReadonlyArray<Directive> =>
-      directives.map(([original, originalLength, start, end, policy, index = 0]) => {
+    decode: ({ directives, unusedExpectDirectiveDiagnostics }): ReadonlyArray<HiddenErrors> =>
+      Array.map(directives, ([original, length, start, end, policy, index = 0]) => {
         const generated = Span.make(start, end)
         if (policy === 0) return { generated, unused: undefined }
-        const { code, messageText } = unusedExpectDirectiveDiagnostics[index]!
-        const span = Span.make(original, original + originalLength)
-        return { generated, unused: new Diagnostic({ message: messageText, code, span }) }
+        const { code, messageText } = Array.getUnsafe(unusedExpectDirectiveDiagnostics, index)
+        return { generated, unused: Diagnostic.make(messageText, spanOf(original, length), { code }) }
       }),
-    encode: (directives) => {
-      const diagnostics = directives.flatMap(({ unused }) => unused ?? [])
+    encode: (hiddenErrors) => {
+      const diagnostics = Array.flatMap(hiddenErrors, ({ unused }) => unused === undefined ? [] : [unused])
       return {
-        unusedExpectDirectiveDiagnostics: diagnostics.map(({ code, message }) => ({ code, messageText: message })),
-        directives: directives.map(({ generated: { end, start }, unused }) =>
-          unused === undefined
-            ? [0, 0, start, end, 0] as const
-            : [
-              unused.span.start,
-              unused.span.end - unused.span.start,
-              start,
-              end,
-              1,
-              diagnostics.indexOf(unused)
-            ] as const
+        unusedExpectDirectiveDiagnostics: Array.map(
+          diagnostics,
+          ({ code, message }) => ({ code, messageText: message })
+        ),
+        directives: Array.map(
+          hiddenErrors,
+          ({ generated: { end, start }, unused }): typeof Directive.Type =>
+            unused === undefined
+              ? [0, 0, start, end, 0]
+              : [unused.span.start, Span.length(unused.span), start, end, 1, diagnostics.indexOf(unused)]
         )
       }
     }
@@ -126,20 +114,10 @@ const FileDiagnostic = Schema.Struct({
   length: Schema.Int,
   code: Schema.Int
 }).pipe(Schema.decodeTo(
-  Diagnostic,
+  Schema.toType(Diagnostic.Diagnostic),
   SchemaTransformation.transform({
-    decode: ({ code, length, messageText, start }) => ({
-      _tag: "Diagnostic" as const,
-      message: messageText,
-      code,
-      span: Span.make(start, start + length)
-    }),
-    encode: ({ code, message, span }) => ({
-      messageText: message,
-      start: span.start,
-      length: span.end - span.start,
-      code
-    })
+    decode: ({ code, length, messageText, start }) => Diagnostic.make(messageText, spanOf(start, length), { code }),
+    encode: ({ code, message, span }) => ({ messageText: message, start: span.start, length: Span.length(span), code })
   })
 ))
 
@@ -148,30 +126,26 @@ const ProjectDiagnostic = Schema.Struct({
   messageText: Message,
   code: Schema.Int
 }).pipe(Schema.decodeTo(
-  OptionDiagnostic,
+  Schema.toType(Diagnostic.OptionDiagnostic),
   SchemaTransformation.transform({
-    decode: ({ code, messageText, path }) => ({ _tag: "OptionDiagnostic" as const, message: messageText, code, path }),
+    decode: ({ code, messageText, path }) => new Diagnostic.OptionDiagnostic({ message: messageText, code, path }),
     encode: ({ code, message, path }) => ({ messageText: message, code, path })
   })
 ))
 
-const output = {
+const generated = {
   text: Schema.String,
   extension: Extension,
   mappings: Schema.Array(Mapping),
-  diagnosticDirectives: Directives
+  hiddenErrors: DiagnosticDirectives
 }
 
-/** Generated code. */
-export const MappedOutput = Schema.Struct(output)
-export type MappedOutput = typeof MappedOutput.Type
-
+/** A `VirtualFile.Rendered`. */
 export const TransformResult = Schema.Struct({
-  ...output,
+  ...generated,
   diagnostics: Schema.Array(FileDiagnostic),
-  supplemental: Schema.Array(MappedOutput)
-})
-export type TransformResult = typeof TransformResult.Type
+  supplemental: Schema.Array(Schema.Struct(generated).pipe(Schema.encodeKeys({ hiddenErrors: "diagnosticDirectives" })))
+}).pipe(Schema.encodeKeys({ hiddenErrors: "diagnosticDirectives" }))
 
 export const OpenProjectParams = Schema.Struct({
   /** Empty for a project without a configuration file. */

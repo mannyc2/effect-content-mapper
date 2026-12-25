@@ -6,7 +6,7 @@
  * `dynamicConfig: true` that happens by itself: every file its project layer reads through Effect's `FileSystem` is
  * watched, and its content becomes part of the project's identity.
  */
-import * as Arr from "effect/Array"
+import * as Array from "effect/Array"
 import * as Context from "effect/Context"
 import * as Digest from "effect/crypto/Digest"
 import * as Effect from "effect/Effect"
@@ -57,14 +57,12 @@ export const untracked: Tracker = {
   finish: Effect.succeed({ configIdentity: "", watchedFiles: [] })
 }
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json))
-
 /** @internal */
 export const track: Effect.Effect<Tracker, never, FileSystem.FileSystem | Path.Path | Digest.Digest> = Effect.gen(
   function*() {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const { digestHex } = yield* Digest.Digest
+    const digest = yield* Digest.Digest
     const files = new Set<string>()
     const fingerprints: Array<Schema.Json> = []
     let finished = false
@@ -72,57 +70,64 @@ export const track: Effect.Effect<Tracker, never, FileSystem.FileSystem | Path.P
     const watch = (file: string) =>
       Effect.suspend(() => {
         const absolute = path.resolve(file)
-        const late = finished && !files.has(absolute)
+        const isLate = finished && !files.has(absolute)
         files.add(absolute)
-        return late
+        return isLate
           ? Effect.logWarning(
             `${absolute} was read during a transform. TypeScript does not watch it, so changes to it are missed. ` +
               "Read it in the project layer instead."
           )
           : Effect.void
       })
-    const watched =
-      <Args extends ReadonlyArray<unknown>, A, E, R>(
-        read: (file: string, ...args: Args) => Effect.Effect<A, E, R>
-      ) =>
-      (file: string, ...args: Args) => Effect.andThen(watch(file), read(file, ...args))
-
-    /** A file is identified by its content, a directory by its entries, and a missing path by being missing. */
-    const describe = (file: string) =>
-      fs.readFile(file).pipe(
-        Effect.flatMap((content) => digestHex(Digest.sha256, content)),
-        Effect.catch(() => Effect.map(fs.readDirectory(file), Arr.sort(Order.String))),
-        Effect.orElseSucceed(() => null),
-        Effect.map((content) => [file, content] as const)
-      )
 
     return {
-      services: Context.make(
-        FileSystem.FileSystem,
-        // `make` derives the remaining methods, such as `readFileString` and `glob`, from these.
-        FileSystem.make({
-          ...fs,
-          access: watched(fs.access),
-          lstat: watched(fs.lstat),
-          open: watched(fs.open),
-          readDirectory: watched(fs.readDirectory),
-          readDirectoryEntries: watched(fs.readDirectoryEntries),
-          readFile: watched(fs.readFile),
-          readLink: watched(fs.readLink),
-          realPath: watched(fs.realPath),
-          stat: watched(fs.stat)
+      services: Context.make(FileSystem.FileSystem, watchedFileSystem(fs, watch)).pipe(
+        Context.add(ProjectFiles, {
+          watch,
+          fingerprint: (value) =>
+            Effect.sync(() => {
+              fingerprints.push(value)
+            })
         })
-      ).pipe(Context.add(ProjectFiles, {
-        watch,
-        fingerprint: (value) => Effect.sync(() => void fingerprints.push(value))
-      })),
+      ),
       finish: Effect.gen(function*() {
         finished = true
-        const watchedFiles = Arr.sort(files, Order.String)
-        const contents = yield* Effect.forEach(watchedFiles, describe, { concurrency: 16 })
+        const watchedFiles = Array.sort(files, Order.String)
+        const contents = yield* Effect.forEach(watchedFiles, (file) => describe(fs, digest, file), { concurrency: 16 })
         const json = yield* Effect.orDie(encodeJson([contents, fingerprints]))
-        return { configIdentity: yield* digestHex(Digest.sha256, new TextEncoder().encode(json)), watchedFiles }
+        return { configIdentity: yield* digest.digestHex(Digest.sha256, encoder.encode(json)), watchedFiles }
       })
     }
   }
 )
+
+/** `make` derives the remaining methods, such as `readFileString` and `glob`, from these. */
+const watchedFileSystem = (fs: FileSystem.FileSystem, watch: (path: string) => Effect.Effect<void>) => {
+  const watched =
+    <Args extends ReadonlyArray<unknown>, A, E, R>(read: (path: string, ...args: Args) => Effect.Effect<A, E, R>) =>
+    (path: string, ...args: Args) => Effect.andThen(watch(path), read(path, ...args))
+  return FileSystem.make({
+    ...fs,
+    access: watched(fs.access),
+    lstat: watched(fs.lstat),
+    open: watched(fs.open),
+    readDirectory: watched(fs.readDirectory),
+    readDirectoryEntries: watched(fs.readDirectoryEntries),
+    readFile: watched(fs.readFile),
+    readLink: watched(fs.readLink),
+    realPath: watched(fs.realPath),
+    stat: watched(fs.stat)
+  })
+}
+
+/** A file is identified by its content, a directory by its entries, and a missing path by being missing. */
+const describe = (fs: FileSystem.FileSystem, digest: Digest.Digest["Service"], path: string) =>
+  fs.readFile(path).pipe(
+    Effect.flatMap((content) => digest.digestHex(Digest.sha256, content)),
+    Effect.catch(() => Effect.map(fs.readDirectory(path), Array.sort(Order.String))),
+    Effect.orElseSucceed(() => null),
+    Effect.map((content) => [path, content] as const)
+  )
+
+const encoder = new TextEncoder()
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json))

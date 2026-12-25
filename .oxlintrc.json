@@ -1,0 +1,77 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": [
+    "./node_modules/@effect/tsgo/oxlint-presets/strict.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
+  ],
+  "plugins": ["typescript", "import", "unicorn", "oxc", "promise", "node", "vitest", "effecttsgo"],
+  "jsPlugins": ["oxlint-plugin-effect/plugin"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
+  "options": { "typeAware": true },
+  // The compilers check examples/env-app, because only they run its content mapper.
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "examples/env-app/**"],
+  "rules": {
+    "import/no-cycle": ["error", { "ignoreTypes": false }],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+    // The rule above allows none at all.
+    "typescript/no-unsafe-type-assertion": "off",
+    // Takes Array.sort of Effect, which copies, for the method that does not.
+    "unicorn/no-array-sort": "off",
+    // Takes SourceFile.matchAll, which adds the flag itself, for the method of strings.
+    "oxc/bad-match-all-arg": "off",
+    // TypeScript knows this better, such as what Vite makes of `?raw`.
+    "import/default": "off",
+    // Does not know it.effect.
+    "vitest/no-standalone-expect": "off",
+    "effecttsgo/unstable-api-usage": "off",
+    "effecttsgo/experimental-api-usage": "off",
+    "effect/noEffectRunInTests": "error",
+    "effect/noPromiseChainsInTests": "error",
+    "effect/noFixedWaitInTests": "error",
+    "effect/noModuleMocks": "error",
+    "effect/noTestGlobals": "error",
+    "effect/noTestLifecycleHooks": "error",
+    "effect/noAliasTestLayer": "error",
+    "effect/noThrowStatement": "error",
+    "effect/noTryCatch": "error",
+    "effect/noSilentCatchAll": "error",
+    "effect/noModuleLevelMutableState": "error",
+    "effect/noEagerAcquire": "error",
+    "effect/noUnboundedConcurrency": "error",
+    "effect/noUnboundedRetry": "error",
+    "effect/noEffectDo": "error",
+    "effect/noNestedEffectGen": "error",
+    "effect/noManagedRuntimeInEffect": "error",
+    "effect/noRepoTempDirectory": "error",
+    "effect/noSharedTestHome": "error",
+    "effect/requireForceKillAfter": "error",
+    "effect/noNewError": "error",
+    "effect/noReduceAccumulatorCopy": "error",
+    "effect/noArrayFilterMap": "error",
+    "effect/noSequentialEffectAll": "error",
+    "effect/noLocaleCompare": "error",
+    "effect/preferServiceOf": "error",
+    "effect/preferMatchTagsExhaustive": "error",
+    "effect/preferPredicateIsTagged": "error",
+    "effect/preferCatchTag": "error",
+    "effect/preferEffectFn": "error",
+    "effect/preferSchemaTaggedUnion": "error"
+  },
+  "overrides": [
+    // Each test is an entry point.
+    { "files": ["**/*.test.ts"], "rules": { "effecttsgo/strict-effect-provide": "off" } },
+    // TypeScript is what checks these.
+    { "files": ["**/*.types.test.ts"], "rules": { "vitest/expect-expect": "off" } },
+    // Vitest measures functions, not effects.
+    {
+      "files": ["**/*.bench.ts"],
+      "rules": {
+        "effecttsgo/async-function": "off",
+        "effecttsgo/node-builtin-import": "off",
+        "effecttsgo/schema-sync": "off"
+      }
+    }
+  ]
+}

@@ -1,7 +1,6 @@
 /**
  * Uses content mappers without TypeScript: in tests, bundlers, playgrounds and command-line tools.
  */
-import * as Arr from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
@@ -10,8 +9,10 @@ import type { Scope } from "effect/Scope"
 import type { CompilerOptions } from "typescript/sync"
 import type * as ContentMapper from "./ContentMapper.ts"
 import * as ContentMapperServer from "./ContentMapperServer.ts"
+import * as Mapping from "./Mapping.ts"
 import * as Protocol from "./Protocol.ts"
 import { SourceFile } from "./SourceFile.ts"
+import type { Rendered } from "./VirtualFile.ts"
 
 /** What TypeScript would say about a project. */
 export interface Settings<M extends ContentMapper.Any> {
@@ -23,8 +24,8 @@ export interface Settings<M extends ContentMapper.Any> {
   readonly locale?: string | undefined
 }
 
-export interface Output extends Protocol.TransformResult {
-  /** The generated code with a marker under every mapping. See {@link annotate}. */
+export interface Output extends Rendered {
+  /** The generated code with a marker under every mapping, from `Mapping.annotate`. */
   readonly annotated: string
 }
 
@@ -62,34 +63,7 @@ export const open = Effect.fnUntraced(function*<M extends ContentMapper.Any, E, 
     ...opened,
     transform: Effect.fnUntraced(function*(content, path = `/project/src/file${mapper.extensions[0]}`) {
       const output = yield* Effect.orDie(client.transform({ fileName: path, content, projectHandle }))
-      return { ...output, annotated: annotate(output, new SourceFile({ path, text: content })) }
+      return { ...output, annotated: Mapping.annotate(output, new SourceFile({ path, text: content })) }
     })
   }
 })
-
-/**
- * Prints generated code with a marker under every mapping, which makes a good snapshot.
- *
- * ```text
- * export const PORT = Config.Int("PORT")
- *              ^^^^ 1:0 PORT
- * ```
- *
- * The marker names the original line and column, both as editors count them internally: from zero. A mapping that is not
- * verbatim says so.
- */
-export const annotate = ({ mappings, text }: Protocol.MappedOutput, file: SourceFile): string => {
-  const generated = new SourceFile({ ...file, text })
-  const markers = Arr.groupBy(mappings, (_) => String(generated.positionAt(_.generated.start).line))
-  return text.split(/\r\n|\n|\r/).flatMap((line, index) => [
-    line,
-    ...(markers[index] ?? []).map((mapping) => {
-      const width = generated.slice(mapping.generated).search(/[\r\n]|$/)
-      const place = file.positionAt(mapping.original.start)
-      const original = file.slice(mapping.original).replaceAll("\r", "\\r").replaceAll("\n", "\\n")
-      return " ".repeat(generated.positionAt(mapping.generated.start).character) +
-        `${"^".repeat(width || 1)} ${place.line}:${place.character} ${original}` +
-        (mapping.kind === "verbatim" ? "" : ` (${mapping.kind})`)
-    })
-  ]).join("\n")
-}

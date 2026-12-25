@@ -1,5 +1,26 @@
 {
-  "extends": "./tsconfig.app.json",
-  "compilerOptions": { "module": "preserve", "moduleResolution": "bundler", "rewriteRelativeImportExtensions": false },
-  "include": ["alchemy.run.ts", "stacks"]
+  // Checks everything at once, apart from examples/env-app, which has a content mapper in its own configuration.
+  // oxlint checks Effect's rules. Here the plugin only helps editors.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024", "DOM", "DOM.Iterable"],
+    "module": "preserve",
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
+  },
+  "include": ["*.ts", "apps", "examples/env-mapper", "examples/page-mapper", "packages", "stacks"],
+  "exclude": ["**/dist"]
 }

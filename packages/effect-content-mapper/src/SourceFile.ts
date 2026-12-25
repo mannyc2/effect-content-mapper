@@ -1,8 +1,14 @@
 /**
  * The original file a mapper transforms, and the arithmetic of finding places in it.
  */
+import * as Array from "effect/Array"
 import * as Data from "effect/Data"
+import * as Number from "effect/Number"
+import * as Option from "effect/Option"
 import * as Record from "effect/Record"
+import * as String from "effect/String"
+import * as Lines from "./internal/lines.ts"
+import { matches } from "./internal/matches.ts"
 import * as Span from "./Span.ts"
 
 /** A zero-based line and character, as editors and the Language Server Protocol count them. */
@@ -26,34 +32,40 @@ export class SourceFile extends Data.Class<{
   readonly path: string
   readonly text: string
 }> {
-  #lineStarts: ReadonlyArray<number> | undefined
+  #lineStarts: Lines.LineStarts | undefined
   #utf8Indices: ReadonlyArray<number> | undefined
 
   slice({ end, start }: Span.Span): string {
-    return this.text.slice(start, end)
+    return String.slice(this.text, start, end)
   }
 
   /**
    * Finds every match of a regular expression, in the whole file or in a part of it. Matches and their named groups know
    * their place.
    *
-   * ```ts
-   * for (const { groups: { name, value } } of file.matchAll(/^(?<name>\w+)=(?<value>.*)$/m)) {}
+   * **Example** (Finding names and values)
+   *
+   * ```ts import.meta.vitest
+   * import { SourceFile } from "effect-content-mapper"
+   *
+   * const file = new SourceFile.SourceFile({ path: "/app.env", text: "PORT=3000\nHOST=::1" })
+   *
+   * const names = file.matchAll(/^(?<name>\w+)=/m).map((match) => match.groups["name"])
+   * names // => [{ start: 0, end: 4, text: "PORT" }, { start: 10, end: 14, text: "HOST" }]
    * ```
    */
   matchAll(pattern: RegExp, within: Span.Span = Span.make(0, this.text.length)): ReadonlyArray<Match> {
-    const flags = new Set([...pattern.flags, "g", "d"])
-    const excerpt = ([start, end]: readonly [number, number]): Excerpt => {
-      const span = Span.make(within.start + start, within.start + end)
-      return { ...span, text: this.slice(span) }
+    const flags = Array.join(Array.dedupe(String.split(`${pattern.flags}gd`, "")), "")
+    const excerpt = ([start, end]: readonly [start: number, end: number]): Excerpt => {
+      const place = { start: within.start + start, end: within.start + end }
+      return { ...place, text: this.slice(place) }
     }
-    return Array.from(this.slice(within).matchAll(new RegExp(pattern, [...flags].join(""))), ({ indices }) => ({
-      ...excerpt(indices![0]!),
-      groups: Record.map(
-        indices!.groups ?? {},
-        (range: readonly [number, number] | undefined) => range && excerpt(range)
-      )
-    }))
+    return Array.map(matches(this.slice(within), new RegExp(pattern, flags)), (match) => {
+      const whole = excerpt([match.index, match.index + match[0].length])
+      const groups: { readonly [name: string]: readonly [start: number, end: number] | undefined } =
+        match.indices?.groups ?? {}
+      return { ...whole, groups: Record.map(groups, (range) => range && excerpt(range)) }
+    })
   }
 
   /**
@@ -62,14 +74,13 @@ export class SourceFile extends Data.Class<{
    * Many parsers count from one: subtract one from their line, and from their column if it needs it.
    */
   offsetAt({ character, line }: Position): number {
-    const start = this.#lines()[line] ?? this.text.length
-    return start + Math.min(character, this.text.slice(start).search(/[\r\n]|$/))
+    const start = Option.getOrElse(Array.get(this.#lines(), line), () => this.text.length)
+    const length = String.search(String.slice(this.text, start), /[\r\n]|$/)
+    return start + Math.min(character, Option.getOrThrow(length))
   }
 
   positionAt(offset: number): Position {
-    const starts = this.#lines()
-    const line = countWhile(starts, (start) => start <= offset) - 1
-    return { line, character: offset - starts[line]! }
+    return Lines.positionAt(this.#lines(), offset)
   }
 
   /** Converts a UTF-8 byte offset, as parsers written in Rust, Go or C report, to a string index. */
@@ -85,44 +96,30 @@ export class SourceFile extends Data.Class<{
   }
 
   #clampOffset(offset: number): number {
-    const index = Math.min(Math.max(Math.trunc(offset) || 0, 0), this.text.length)
+    const index = Number.clamp(Math.trunc(offset), { minimum: 0, maximum: this.text.length })
     // The code point before is only this large at the first half of a character that takes two indices.
-    return this.text.codePointAt(index - 1)! > 0xffff ? index - 1 : index
+    const isInside = Option.exists(String.codePointAt(this.text, index - 1), (codePoint) => codePoint > 0xffff)
+    return isInside ? index - 1 : index
   }
 
-  #lines(): ReadonlyArray<number> {
-    return this.#lineStarts ??= [
-      0,
-      ...Array.from(this.text.matchAll(/\r\n|\n|\r/g), (lineBreak) => lineBreak.index + lineBreak[0].length)
-    ]
+  #lines(): Lines.LineStarts {
+    return this.#lineStarts ??= Lines.lineStarts(this.text, Lines.editorLineEnding)
   }
 }
+
+const encoder = new TextEncoder()
 
 /** For each UTF-8 byte, the string index of the character it belongs to. */
 const utf8Indices = (text: string): ReadonlyArray<number> => {
-  const indices: Array<number> = []
   let index = 0
-  for (const character of text) {
-    const point = character.codePointAt(0)!
-    const bytes = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4
-    for (let i = 0; i < bytes; i++) indices.push(index)
-    index += character.length
-  }
-  return indices
-}
-
-/**
- * Counts the leading items that satisfy a predicate, by binary search. No item after the first that fails may satisfy it.
- *
- * @internal
- */
-export const countWhile = <A>(items: ReadonlyArray<A>, predicate: (item: A) => boolean): number => {
-  let low = 0
-  let high = items.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    if (predicate(items[middle]!)) low = middle + 1
-    else high = middle
-  }
-  return low
+  let next = 0
+  return Array.map(Array.fromIterable(encoder.encode(text)), (byte) => {
+    const startsCharacter = (byte & 0b11000000) !== 0b10000000
+    if (startsCharacter) {
+      index = next
+      // Characters of four bytes take two indices in a string, and all others one.
+      next += byte < 0b11110000 ? 1 : 2
+    }
+    return index
+  })
 }

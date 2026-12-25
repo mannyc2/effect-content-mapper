@@ -13,10 +13,10 @@
  * })
  * ```
  */
-// A project layer may fail with anything, because the server can show anything in tsconfig.json.
-// @effect-diagnostics anyUnknownInErrorContext:off
+// oxlint-disable effecttsgo/any-unknown-in-error-context -- a project layer may fail with anything, and all of it is shown
 import type { NonEmptyReadonlyArray } from "effect/Array"
 import * as Context from "effect/Context"
+import type { Digest } from "effect/crypto/Digest"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import * as JsonSchema from "effect/JsonSchema"
@@ -28,7 +28,7 @@ import type { Scope } from "effect/Scope"
 import { ParentSpan } from "effect/Tracer"
 import type { CompilerOptions } from "typescript/sync"
 import type { Diagnostic } from "./Diagnostic.ts"
-import type { ProjectFiles } from "./ProjectFiles.ts"
+import * as ProjectFiles from "./ProjectFiles.ts"
 import type { SourceFile } from "./SourceFile.ts"
 import type { VirtualFile } from "./VirtualFile.ts"
 
@@ -62,9 +62,12 @@ export interface Handler<Name extends string> {
   readonly handler: Name
 }
 
-/** An implementation with its types erased. The type of its layer asked for every service missing in `context`. */
+/** An implementation with its types erased. The type of its layer has asked for every service it needs. */
 export interface HandlerShape extends Required<Handlers<never, unknown, never, never>> {
+  /** All services that do not belong to a single project. */
   readonly context: Context.Context<never>
+  /** Starts to follow what a project depends on. */
+  readonly track: Effect.Effect<ProjectFiles.Tracker, never, Digest>
 }
 
 /** What a mapper does. */
@@ -93,7 +96,7 @@ export interface Handlers<P, PE, PR, TR> {
 export type ProjectServices<Name extends string, Dynamic extends boolean> =
   | Project<Name>
   | Scope
-  | (Dynamic extends true ? ProjectFiles | FileSystem.FileSystem : never)
+  | (Dynamic extends true ? ProjectFiles.ProjectFiles | FileSystem.FileSystem : never)
 
 /** What the definition of a mapper says. Every setting but the extensions has a default. */
 export interface Definition<
@@ -160,14 +163,8 @@ export interface ContentMapper<
 }
 
 /** Any mapper. */
+// oxlint-disable-next-line typescript/no-explicit-any -- a mapper of `unknown` options would not include the others
 export type Any = ContentMapper<any, any, any, boolean>
-
-const defaults: Omit<Definition<any, any, any>, "extensions"> = {
-  options: Schema.Struct({}),
-  compilerOptions: [],
-  dynamicConfig: false,
-  outputExtensions: {}
-}
 
 /** Defines a content mapper. */
 export const make = <
@@ -182,24 +179,39 @@ export const make = <
     & Partial<Definition<Options, Selected, Dynamic>>
 ): ContentMapper<Name, Options, Selected, Dynamic> => {
   const Handler: Context.Service<Handler<Name>, HandlerShape> = Context.Service(`effect-content-mapper/Handler/${name}`)
-  return {
-    ...defaults,
+  const toLayer = (build: ErasedHandlers | Effect.Effect<ErasedHandlers>) =>
+    Layer.effect(
+      Handler,
+      Effect.gen(function*() {
+        const { project = Layer.empty, transform } = Effect.isEffect(build) ? yield* build : build
+        const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+        return Handler.of({
+          project,
+          transform,
+          // Spans of a transform belong to its request, not to the start of the server.
+          context: context.pipe(Context.omit(ParentSpan)),
+          track: definition.dynamicConfig === true
+            ? Effect.provideContext(ProjectFiles.track, context)
+            : Effect.succeed(ProjectFiles.untracked)
+        })
+      })
+    )
+  const mapper = {
+    options: Schema.Struct({}),
+    compilerOptions: [],
+    dynamicConfig: false,
+    outputExtensions: {},
     ...definition,
     name,
     Project: Context.Service(`effect-content-mapper/Project/${name}`),
     Handler,
-    toLayer: (build) =>
-      Layer.effect(
-        Handler,
-        Effect.gen(function*() {
-          const { project = Layer.empty, transform } = Effect.isEffect(build) ? yield* build : build
-          // Spans of a transform belong to its request, not to the start of the server.
-          const context = yield* Effect.map(Effect.context<never>(), Context.omit(ParentSpan))
-          return { project, transform, context } as unknown as HandlerShape
-        })
-      )
+    toLayer
   }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- `toLayer` erases types, and the defaults fit those of the type parameters
+  return mapper as unknown as ContentMapper<Name, Options, Selected, Dynamic>
 }
+
+type ErasedHandlers = Handlers<never, unknown, never, never>
 
 /** The `typescript.contentMapper` object of a mapper's `package.json`. */
 export interface Manifest {
@@ -237,6 +249,7 @@ export const tsconfigJsonSchema = (self: Any, packageName: string): JsonSchema.J
       contentMappers: {
         items: {
           if: { required: ["package"], properties: { package: { const: packageName } } },
+          // oxlint-disable-next-line unicorn/no-thenable -- a keyword of JSON Schema
           then: { properties: { options: schema } }
         }
       }

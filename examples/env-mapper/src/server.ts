@@ -1,3 +1,6 @@
+/**
+ * What TypeScript starts, as `package.json` says.
+ */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Layer } from "effect"
 import { ContentMapperServer } from "effect-content-mapper"
