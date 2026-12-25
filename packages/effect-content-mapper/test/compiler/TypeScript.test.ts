@@ -153,11 +153,13 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
         Stream.filterMap((line) => Result.fromNullishOr(/Found (\d+) error/.exec(line)?.[1], () => undefined)),
         Stream.toQueue({ capacity: "unbounded" })
       )
-      Assert.equals(yield* Queue.take(counts), "0")
+      // TypeScript often compiles twice after a write, so what counts is that it gets there.
+      const reaches = (count: string) => Effect.repeat(Queue.take(counts), { until: (_) => _ === count })
+      yield* reaches("0")
       yield* write("names.json", `["one"]`)
-      Assert.equals(yield* Queue.take(counts), "1")
+      yield* reaches("1")
       yield* write("names.json", `["one", "two"]`)
-      Assert.equals(yield* Queue.take(counts), "0")
+      yield* reaches("0")
     }))
 
   it.effect("gives editors hover, definitions, references and rename", () =>
