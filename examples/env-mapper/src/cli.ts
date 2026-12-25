@@ -1,3 +1,6 @@
+/**
+ * Commands for whoever works on the mapper, such as `node src/cli.ts transform ../env-app/src/app.env`.
+ */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Effect } from "effect"
 import * as ContentMapperCli from "effect-content-mapper/ContentMapperCli"

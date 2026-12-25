@@ -15,9 +15,9 @@ export interface Span {
 
 /** Accepts nonsense such as `NaN`, because an error must not get lost when the place it points at is wrong. */
 export const Span: Schema.Codec<Span> = Schema.Struct({
-  // @effect-diagnostics-next-line schemaNumber:off
+  // oxlint-disable-next-line effecttsgo/schema-number -- see above
   start: Schema.Number,
-  // @effect-diagnostics-next-line schemaNumber:off
+  // oxlint-disable-next-line effecttsgo/schema-number -- see above
   end: Schema.Number
 })
 
@@ -27,3 +27,5 @@ export const make = (start: number, end: number): Span => ({ start, end })
 
 /** An empty span, for generated code that belongs to a place rather than to text. */
 export const at = (offset: number): Span => make(offset, offset)
+
+export const length = ({ end, start }: Span): number => end - start

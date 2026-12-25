@@ -11,7 +11,7 @@
  *
  * Keep it out of the file TypeScript starts, which should load as little as possible.
  */
-import type { NonEmptyReadonlyArray } from "effect/Array"
+import * as Array from "effect/Array"
 import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
@@ -25,6 +25,7 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as ContentMapper from "./ContentMapper.ts"
 import * as ContentMapperClient from "./ContentMapperClient.ts"
+import * as Mapping from "./Mapping.ts"
 import { SourceFile } from "./SourceFile.ts"
 
 /** A command found something wrong. Its message is meant for the terminal. */
@@ -33,12 +34,6 @@ export class CommandFailed
     message: Schema.String
   })
 {}
-
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
-const printJson = (value: unknown) => Effect.flatMap(encodeJson(value), (json) => Console.log(json))
-
-// Not a struct, which would move the keys it knows to the front.
-const decodePackageJson = Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject))
 
 /**
  * Creates a command with these subcommands:
@@ -52,9 +47,22 @@ const decodePackageJson = Schema.decodeEffect(Schema.fromJsonString(Schema.JsonO
 export const make = <M extends ContentMapper.Any, E, R>(
   mapper: M,
   handler: Layer.Layer<ContentMapper.Handler<M["name"]>, E, R>,
-  exec: NonEmptyReadonlyArray<string>
-) => {
-  const transform = Command.make(
+  exec: Array.NonEmptyReadonlyArray<string>
+) =>
+  Command.make(mapper.name).pipe(
+    Command.withDescription(`Tools for the ${mapper.name} content mapper`),
+    Command.withSubcommands([
+      transform(mapper, handler),
+      manifest(ContentMapper.manifest(mapper, exec)),
+      schema(mapper)
+    ])
+  )
+
+const transform = <M extends ContentMapper.Any, E, R>(
+  mapper: M,
+  handler: Layer.Layer<ContentMapper.Handler<M["name"]>, E, R>
+) =>
+  Command.make(
     "transform",
     {
       file: Argument.File("file", { mustExist: true }).pipe(Argument.withDescription("The file to transform")),
@@ -73,20 +81,24 @@ export const make = <M extends ContentMapper.Any, E, R>(
         options: Option.getOrUndefined(options)
       })
       const output = yield* project.transform(source.text, source.path)
-      const files = [output, ...output.supplemental].map((_) => ContentMapperClient.annotate(_, source))
-      yield* Console.log(files.join("\n---\n"))
+      const files = Array.map([output, ...output.supplemental], Mapping.annotate(source))
+      yield* Console.log(Array.join(files, "\n---\n"))
       const problems = [
-        ...project.optionDiagnostics.map(String),
-        ...output.diagnostics.map(({ message, span }) => {
+        ...Array.map(project.optionDiagnostics, (problem) => problem.toString()),
+        ...Array.map(output.diagnostics, ({ message, span }) => {
           const { character, line } = source.positionAt(span.start)
           return `${file}:${line + 1}:${character + 1}: ${message}`
         })
       ]
-      if (problems.length > 0) return yield* new CommandFailed({ message: problems.join("\n") })
+      return yield* Array.match(problems, {
+        onEmpty: () => Effect.void,
+        onNonEmpty: () => new CommandFailed({ message: Array.join(problems, "\n") })
+      })
     }, Effect.scoped)
   ).pipe(Command.withDescription("Print the code generated for a file"))
 
-  const manifest = Command.make(
+const manifest = (contentMapper: ContentMapper.Manifest) =>
+  Command.make(
     "manifest",
     {
       write: Flag.Boolean("write").pipe(
@@ -99,30 +111,33 @@ export const make = <M extends ContentMapper.Any, E, R>(
       )
     },
     Effect.fnUntraced(function*({ check, write }) {
-      const fs = yield* FileSystem.FileSystem
-      const contentMapper = ContentMapper.manifest(mapper, exec)
       if (!check && !write) return yield* printJson({ typescript: { contentMapper } })
+      const fs = yield* FileSystem.FileSystem
       const packageJson = yield* Effect.flatMap(fs.readFileString("package.json"), decodePackageJson)
-      const typescript = { ...packageJson["typescript"] as Schema.JsonObject | undefined, contentMapper }
+      const typescript = { ...Option.getOrUndefined(asObject(packageJson["typescript"])), contentMapper }
       if (Equal.equals(packageJson["typescript"], typescript)) return yield* Console.log("package.json is up to date")
       if (check) {
         return yield* new CommandFailed({ message: "package.json is out of date. Run this command with --write." })
       }
       yield* fs.writeFileString("package.json", `${yield* encodeJson({ ...packageJson, typescript })}\n`)
-      yield* Console.log("Updated package.json")
+      return yield* Console.log("Updated package.json")
     })
   ).pipe(Command.withDescription("Print, write or check typescript.contentMapper in package.json"))
 
-  const schema = Command.make("schema", {
-    packageName: Argument.String("package").pipe(
-      Argument.withDescription("The name projects use in contentMappers[].package")
-    )
-  }, ({ packageName }) => printJson(ContentMapper.tsconfigJsonSchema(mapper, packageName))).pipe(
-    Command.withDescription("Print a JSON Schema for the options in tsconfig.json")
-  )
+const schema = (mapper: ContentMapper.Any) =>
+  Command.make(
+    "schema",
+    {
+      packageName: Argument.String("package").pipe(
+        Argument.withDescription("The name projects use in contentMappers[].package")
+      )
+    },
+    ({ packageName }) => printJson(ContentMapper.tsconfigJsonSchema(mapper, packageName))
+  ).pipe(Command.withDescription("Print a JSON Schema for the options in tsconfig.json"))
 
-  return Command.make(mapper.name).pipe(
-    Command.withDescription(`Tools for the ${mapper.name} content mapper`),
-    Command.withSubcommands([transform, manifest, schema])
-  )
-}
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
+const printJson = (value: unknown) => Effect.flatMap(encodeJson(value), (json) => Console.log(json))
+
+// Not a struct, which would move the keys it knows to the front.
+const decodePackageJson = Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject))
+const asObject = Schema.decodeUnknownOption(Schema.JsonObject)
