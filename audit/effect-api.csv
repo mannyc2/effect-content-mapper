@@ -1149,7 +1149,7 @@ effect/Effect,raceAll,function,racing,stable,2.0.0,Runs multiple effects concurr
 effect/Effect,raceAllFirst,function,racing,stable,4.0.0,"Runs multiple effects concurrently and completes with the first effect to finish, whether it succeeds or fails.",library,
 effect/Effect,raceFirst,function,racing,stable,2.0.0,"Races two effects and returns the result of the first one to complete, whether it succeeds or fails.",library,
 effect/Effect,reduce,function,collecting,stable,2.0.0,Reduces elements from left to right with an effectful accumulator function.,library,
-effect/Effect,repeat,function,repetition,stable,2.0.0,Repeats an effect based on a specified schedule or until the first failure.,library,
+effect/Effect,repeat,function,repetition,stable,2.0.0,Repeats an effect based on a specified schedule or until the first failure.,library,repo
 effect/Effect,repeatOrElse,function,repetition,stable,2.0.0,Repeats an effect according to a schedule and runs a fallback effect if repetition fails before the schedule completes.,library,
 effect/Effect,replicate,function,repetition,stable,2.0.0,Returns an array of `n` identical effects.,library,
 effect/Effect,replicateEffect,function,repetition,stable,2.0.0,Performs this effect `n` times and collects results with `Effect.all` semantics.,library,
