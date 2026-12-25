@@ -1,0 +1,28 @@
+{
+  "name": "page-content-mapper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/mapper.ts"
+  },
+  "typescript": {
+    "contentMapper": {
+      "exec": [
+        "node",
+        "src/server.ts"
+      ],
+      "extensions": [
+        ".page"
+      ],
+      "compilerOptions": [],
+      "dynamicConfig": true,
+      "outputExtensions": {}
+    }
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.2",
+    "effect": "4.2.2",
+    "effect-content-mapper": "workspace:*"
+  }
+}

@@ -37,18 +37,19 @@
     }
   },
   "scripts": {
-    "build": "effect-tsgo tsc -p tsconfig.build.json",
-    "check": "effect-tsgo tsc && effect-tsgo tsc -p test",
-    "test": "vitest run",
-    "test:unit": "vitest run --dir test/unit",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
+    "test": "vitest run --project !package",
+    "test:package": "vitest run --project package",
     "test:mutation": "stryker run",
-    "bench": "vitest bench --run --reporter=verbose"
+    "bench": "vitest bench --run --project=unit* --reporter=verbose"
   },
   "peerDependencies": {
     "effect": "~4.2.0",
     "typescript": ">=7.1.0"
   },
   "devDependencies": {
+    "@effect/doctest": "4.2.2",
     "@effect/platform-node": "4.2.2",
     "@effect/tsgo": "0.80.0",
     "@effect/vitest": "4.2.2",
@@ -56,6 +57,7 @@
     "@stryker-mutator/vitest-runner": "^10.2.0",
     "@tc39/source-map-tests": "0.0.146",
     "@types/node": "^26.6.12",
+    "ajv": "^8.20.0",
     "effect": "4.2.2",
     "rolldown": "^1.6.0",
     "typescript": "7.1.2",
