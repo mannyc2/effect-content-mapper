@@ -1,0 +1,36 @@
+{
+  "name": "effect-content-mapper-repo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "format": "dprint fmt",
+    "check": "dprint check && effect-tsgo tsc && effect-tsgo tsc -p audit && pnpm -r check",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "audit:write": "node audit/main.ts write",
+    "audit:check": "node audit/main.ts check",
+    "dev": "alchemy dev",
+    "deploy": "alchemy deploy"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+    "@alchemy.run/github": "2.0.0-beta.88",
+    "@dprint/typescript": "^0.104.2",
+    "@effect/platform-node": "4.2.2",
+    "@effect/tsgo": "0.80.0",
+    "@effect/vitest": "4.2.2",
+    "@types/node": "^26.6.12",
+    "alchemy": "2.0.0-beta.88",
+    "dprint": "^0.67.2",
+    "effect": "4.2.2",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

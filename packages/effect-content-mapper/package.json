@@ -1,0 +1,65 @@
+{
+  "name": "effect-content-mapper",
+  "version": "0.1.0",
+  "description": "Write TypeScript content mappers with Effect",
+  "keywords": [
+    "effect",
+    "typescript",
+    "content-mapper"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-content-mapper.git",
+    "directory": "packages/effect-content-mapper"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./*": {
+        "types": "./dist/*.d.ts",
+        "default": "./dist/*.js"
+      },
+      "./internal/*": null
+    }
+  },
+  "scripts": {
+    "build": "effect-tsgo tsc -p tsconfig.build.json",
+    "check": "effect-tsgo tsc && effect-tsgo tsc -p test",
+    "test": "vitest run",
+    "test:unit": "vitest run --dir test/unit",
+    "test:mutation": "stryker run",
+    "bench": "vitest bench --run --reporter=verbose"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.0",
+    "typescript": ">=7.1.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.2",
+    "@effect/tsgo": "0.80.0",
+    "@effect/vitest": "4.2.2",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
+    "@tc39/source-map-tests": "0.0.146",
+    "@types/node": "^26.6.12",
+    "effect": "4.2.2",
+    "rolldown": "^1.6.0",
+    "typescript": "7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": { "module": "preserve", "moduleResolution": "bundler", "rewriteRelativeImportExtensions": false },
+  "include": ["alchemy.run.ts", "stacks"]
+}

@@ -1,0 +1,37 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [
+      "node",
+      "@tc39/source-map-tests"
+    ],
+    "resolveJsonModule": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "anyUnknownInErrorContext": "off",
+          "apiStabilityLeak": "off",
+          "asyncFunction": "off",
+          "deterministicKeys": "off",
+          "effectTryWithoutCatch": "off",
+          "experimentalApiUsage": "off",
+          "globalConsoleInEffect": "off",
+          "globalJson": "off",
+          "globalJsonInEffect": "off",
+          "missingConcurrencyOption": "off",
+          "missingEffectError": "off",
+          "noStaticLayerOnService": "off",
+          "schemaClassMissingBrand": "off",
+          "strictEffectProvide": "off",
+          "unstableApiUsage": "off",
+          "yieldInCallArgument": "off"
+        }
+      }
+    ]
+  },
+  "include": [
+    "."
+  ]
+}

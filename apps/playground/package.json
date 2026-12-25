@@ -1,0 +1,24 @@
+{
+  "name": "playground",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "effect-tsgo tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.2.2",
+    "effect-content-mapper": "workspace:*",
+    "env-content-mapper": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.80.0",
+    "@effect/vitest": "4.2.2",
+    "typescript": "7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

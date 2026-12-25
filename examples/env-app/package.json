@@ -1,0 +1,22 @@
+{
+  "name": "env-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --runExternalCode && effect-tsgo tsc --runExternalCode",
+    "build": "rolldown -c",
+    "start": "node --env-file=src/app.env dist/main.js",
+    "test": "pnpm build && pnpm start"
+  },
+  "dependencies": {
+    "effect": "4.2.2"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.80.0",
+    "effect-content-mapper": "workspace:*",
+    "env-content-mapper": "workspace:*",
+    "rolldown": "^1.6.0",
+    "typescript": "7.1.2"
+  }
+}

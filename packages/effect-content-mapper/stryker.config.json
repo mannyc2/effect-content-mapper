@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "pnpm",
+  "plugins": [
+    "@stryker-mutator/vitest-runner"
+  ],
+  "testRunner": "vitest",
+  "vitest": {
+    "dir": "test/unit"
+  },
+  "mutate": [
+    "src/**/*.ts",
+    "!src/ContentMapperTest.ts"
+  ],
+  "coverageAnalysis": "perTest",
+  "reporters": [
+    "clear-text",
+    "progress"
+  ],
+  "clearTextReporter": {
+    "logTests": false,
+    "reportTests": false
+  },
+  "thresholds": {
+    "high": 95,
+    "low": 95,
+    "break": 95
+  }
+}

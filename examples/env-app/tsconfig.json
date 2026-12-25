@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "target": "es2024",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [],
+    "plugins": [{ "name": "@effect/language-service" }]
+  },
+  "contentMappers": [{ "package": "env-content-mapper", "options": { "secrets": ["API_KEY"] } }],
+  "include": ["src"]
+}

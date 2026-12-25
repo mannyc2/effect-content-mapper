@@ -1,0 +1,20 @@
+{
+  // For code that is not published. It may use experimental APIs, and Effect's rules have their default severity.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "ignoreEffectSuggestionsInTscExitCode": false,
+        "diagnosticSeverity": {
+          "apiStabilityLeak": "off",
+          "deterministicKeys": "off",
+          "experimentalApiUsage": "off",
+          "unstableApiUsage": "off"
+        }
+      }
+    ]
+  }
+}
