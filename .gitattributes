@@ -1,0 +1,2 @@
+# Tests compare places in files, so line endings are the same everywhere.
+* text=auto eol=lf

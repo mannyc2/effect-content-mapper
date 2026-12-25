@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # A bad release is often found within days.
+    cooldown:
+      default-days: 7
+    # What has to fit together comes together. A package joins the first group that matches.
+    groups:
+      compilers:
+        patterns: ["typescript", "tsrs", "@effect/tsgo", "oxlint*"]
+      effect:
+        patterns: ["effect", "@effect/*"]
+      alchemy:
+        patterns: ["alchemy", "@alchemy.run/*"]
+      editors:
+        patterns: ["@codemirror/*", "@lezer/*"]
+      others:
+        patterns: ["*"]
+        exclude-patterns: ["effect-browser", "@effect-browser/*"]
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/setup"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

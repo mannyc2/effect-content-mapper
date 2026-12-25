@@ -1,3 +1,5 @@
+# Every pull request, and every push to main. `ready` is the gate: formatting, lint, types, all tests with real compilers
+# and a real Chrome, and the package as npm installs it. The other jobs run the library where people do.
 name: CI
 
 on:
@@ -8,25 +10,50 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm ready
+
+  test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
-        run:
-          - pnpm check
-          - pnpm audit:check
-          - pnpm build
-          - pnpm test
-          - pnpm --filter effect-content-mapper test:mutation
-          - pnpm --filter effect-content-mapper bench
+        include:
+          # The oldest version that runs TypeScript by itself, which starting a mapper takes, and the newest.
+          - { os: ubuntu-24.04, node: 22.18.0 }
+          - { os: ubuntu-24.04, node: 26 }
+          - { os: windows-2025, node: 24.24.0 }
+          - { os: macos-15, node: 24.24.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: ${{ matrix.run }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ matrix.node }}
+      - run: pnpm --filter "./packages/*" --filter "./examples/*" test
+
+  # Fails if `SourceMap` is not faster than the package that it replaced.
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter effect-content-mapper bench

@@ -1,3 +1,5 @@
+# Puts the playground on Cloudflare: main as `prod`, and a preview for every pull request until it closes. It does nothing
+# before stacks/github.ts has stored an account and a token.
 name: Deploy
 
 on:
@@ -6,48 +8,34 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, closed]
 
-concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
   pull-requests: write
 
+# Deployments of one stage share their state, so they wait for each other.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   STAGE: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'prod' }}
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   PULL_REQUEST: ${{ github.event.number }}
+  GITHUB_TOKEN: ${{ github.token }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
 jobs:
-  deploy:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-latest
+  playground:
+    # A pull request from a fork gets no token.
+    if: vars.CLOUDFLARE_ACCOUNT_ID != '' && !github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # There is no token before `stacks/github.ts` has stored one, and never one for a pull request from a fork.
-      - if: env.CLOUDFLARE_API_TOKEN != ''
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - if: github.event.action != 'closed'
         run: pnpm alchemy deploy --yes --stage "$STAGE"
-
-  # Only pull requests get here, so `STAGE` cannot be `prod`.
-  remove-preview:
-    if: github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - if: env.CLOUDFLARE_API_TOKEN != ''
+      - if: github.event.action == 'closed'
         run: pnpm alchemy destroy --yes --stage "$STAGE"
